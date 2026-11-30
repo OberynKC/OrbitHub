@@ -1,0 +1,29 @@
+name: Bug Report / 问题反馈
+description: Report a reproducible bug or unexpected behavior in OrbitHub
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary / 问题描述
+      description: Briefly describe what happened versus what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce / 复现步骤
+      placeholder: |
+        1. Summon OrbitHub via ...
+        2. Hover/drag ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment / 系统与版本环境
+      placeholder: "macOS 15.x (Apple Silicon), OrbitHub v0.1.0"
+    validations:
+      required: true

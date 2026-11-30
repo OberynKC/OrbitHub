@@ -1,0 +1,19 @@
+name: Feature Request / 功能建议
+description: Propose an improvement or enhancement aligned with OrbitHub's launcher focus
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use Case / 使用场景
+      description: What workflow or problem would this improvement solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Behavior / 期望行为
+      description: Describe how the interaction or setting should work.
+    validations:
+      required: true

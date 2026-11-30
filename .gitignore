@@ -1,0 +1,56 @@
+# macOS system files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# Xcode user data & derived artifacts
+DerivedData/
+xcuserdata/
+*.xcuserdata
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.pbxuser
+!default.pbxuser
+*.mode1v3
+!default.mode1v3
+*.mode2v3
+!default.mode2v3
+*.perspectivev3
+!default.perspectivev3
+
+# Packaging & release outputs
+build/
+dist/
+build_packaging/
+*.app
+*.dmg
+*.pkg
+*.dSYM
+*.dSYM.zip
+*.xcarchive
+
+# Code signing, notarization & local secrets (never commit to public repo)
+*.p12
+*.pfx
+*.cer
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+ExportOptions.plist
+.env
+.env.*
+
+# Editor & temporary files
+*.swp
+*.swo
+*~
+.idea/
+.vscode/

@@ -1,0 +1,23 @@
+# Auto detect text files and normalize line endings to LF
+* text=auto eol=lf
+
+# Source & configuration files
+*.swift text
+*.md text
+*.yml text
+*.yaml text
+*.json text
+*.plist text
+*.entitlements text
+*.strings text
+*.sh text eol=lf
+*.rb text eol=lf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.icns binary
+*.pdf binary
+*.dmg binary
+*.zip binary
