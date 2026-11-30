@@ -1,0 +1,45 @@
+/* Application & Status Bar Menu */
+"app.name" = "OrbitHub";
+"menu.quick_launch" = "Quick Launch";
+"menu.empty_slots" = "No Slots Configured";
+"menu.slot_count_format" = "%d Slots Active";
+"menu.settings" = "Settings…";
+"menu.export_config" = "Export Configuration…";
+"menu.import_config" = "Import Configuration…";
+"menu.quit" = "Quit OrbitHub";
+
+/* Target Types */
+"target.kind.application" = "Application";
+"target.kind.fileSystem" = "Folder or File";
+"target.kind.url" = "Custom URL";
+
+/* Hold Modifier Keys */
+"modifier.option" = "Option (⌥)";
+"modifier.command" = "Command (⌘)";
+"modifier.control" = "Control (⌃)";
+"modifier.disabled" = "Disabled";
+
+/* Surface Materials */
+"material.translucentGlass" = "Translucent Glass";
+"material.liquidGlass" = "Liquid Glass (macOS 26+)";
+"material.pureLight" = "Pure Light";
+"material.deepCharcoal" = "Deep Charcoal";
+
+/* Card Size Presets */
+"size.small" = "Small";
+"size.medium" = "Medium";
+"size.large" = "Large";
+"size.extraLarge" = "Extra Large";
+
+/* Slot Store Errors */
+"error.slot_store.empty_slots" = "At least 1 launch slot must remain in the radial ring.";
+"error.slot_store.max_slots_exceeded" = "OrbitHub supports up to %d slots in the radial ring.";
+"error.slot_store.slot_not_found" = "The requested slot could not be found.";
+"error.slot_store.invalid_backup" = "The selected JSON configuration file is invalid or corrupted.";
+"error.slot_store.unsupported_schema" = "This configuration file was created by a newer version of OrbitHub (schema v%d).";
+
+/* Launch Execution Errors */
+"error.launch.app_not_found" = "Application could not be found: %@";
+"error.launch.path_not_found" = "File or folder does not exist: %@";
+"error.launch.invalid_url" = "Invalid URL format: %@";
+"error.launch.open_failed" = "macOS could not open target: %@";
