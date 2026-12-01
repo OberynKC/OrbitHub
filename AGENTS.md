@@ -9,6 +9,7 @@
 
 - 本机开发环境为 **macOS Command Line Tools（Swift 6.4+）**，未安装完整 `Xcode.app`（`xcodebuild` 不可用）。
 - 工程必须基于 `Package.swift`（Swift Package Manager）配合 `scripts/build_app.sh` 与 `scripts/build_dmg.sh` 组织，确保在纯终端环境下可通过 `swift build`、`swift test` 直接编译验证，并组装出含 `Info.plist`、资源文件与本地签名的标准 `OrbitHub.app`；同时保持标准 SPM 目录布局以兼容他人用 Xcode 打开。
+- 当前 SDK 中 SwiftUI 的 `@State`、`@Entry`、`#Preview` 等属于宏，其插件 `SwiftUIMacros` 仅随 Xcode 提供，Command Line Tools 无法展开；视图状态须直接声明为 `State<T>` 存储属性（通过 `wrappedValue` / `projectedValue` 读写），不得使用上述宏语法。`@Observable`（Observation 宏）可正常使用。
 - 目标部署基线统一为 `macOS 14.6`；针对 `macOS 26.0` 的 `Liquid Glass` 接口（如 `.glassEffect`）必须使用 `#available(macOS 26.0, *)` 与 SDK 编译条件做兼容保护。
 
 ## 3. 编码、并发与版权红线

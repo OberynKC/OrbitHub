@@ -43,3 +43,23 @@
 "error.launch.path_not_found" = "File or folder does not exist: %@";
 "error.launch.invalid_url" = "Invalid URL format: %@";
 "error.launch.open_failed" = "macOS could not open target: %@";
+
+/* Radial Ring Center Hints */
+"ring.hint.drag_to_quit" = "Drag to center to quit %@";
+"ring.hint.release_to_quit" = "Release to quit %@";
+"ring.hint.drag_to_airdrop" = "Drag to center to AirDrop";
+"ring.hint.release_to_airdrop" = "Release to AirDrop";
+
+/* Radial Ring Preview */
+"menu.preview_ring" = "Preview Radial Ring…";
+"preview.title" = "OrbitHub Ring Preview";
+"preview.material" = "Material";
+"preview.size" = "Card Size";
+"preview.slot_count_format" = "%d Slots";
+"preview.upright" = "Keep Icons Upright";
+"preview.running_indicator" = "Running Dot";
+"preview.haptics" = "Haptics";
+"preview.speed_format" = "Speed %.1fx";
+"preview.replay" = "Replay";
+"preview.sample_slot_format" = "Sample %d";
+"preview.hint" = "Preview only: nothing is launched or quit here. Drag a running app's card toward the center to see the gravity vortex and release it inside to see the dissolve; drag Finder files onto the ring to see the AirDrop indicator.";

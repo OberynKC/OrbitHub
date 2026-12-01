@@ -1,0 +1,425 @@
+import AppKit
+import Foundation
+import Observation
+import SwiftUI
+
+// MARK: - Animation Timing
+
+/// Timing for the staggered spring expand/collapse and the other ring animations (DESIGN.md §2.2.1).
+/// Every duration and delay is divided by the user's animation speed multiplier (`0.5x–2.0x`).
+public struct RingAnimationTiming: Equatable, Sendable {
+    public static let baseStaggerInterval: TimeInterval = 0.020
+    /// Cards fade in during the first 14 % of their travel to hide stacked-shadow artifacts.
+    public static let fadeInFraction: Double = 0.14
+    public static let baseExpandDuration: TimeInterval = 0.46
+    public static let expandBounce: Double = 0.24
+    public static let baseCollapseDuration: TimeInterval = 0.28
+    public static let baseSelectionDuration: TimeInterval = 0.22
+    public static let baseSpringBackDuration: TimeInterval = 0.38
+    public static let baseDissolveDuration: TimeInterval = 0.8
+    public static let baseReappearDuration: TimeInterval = 0.32
+
+    public let speedMultiplier: Double
+
+    public init(speedMultiplier: Double = 1.0) {
+        let range = AppPreferences.animationSpeedRange
+        let value = speedMultiplier.isFinite ? speedMultiplier : 1.0
+        self.speedMultiplier = min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    public var staggerInterval: TimeInterval { Self.baseStaggerInterval / speedMultiplier }
+    public var expandDuration: TimeInterval { Self.baseExpandDuration / speedMultiplier }
+    public var collapseDuration: TimeInterval { Self.baseCollapseDuration / speedMultiplier }
+    public var dissolveDuration: TimeInterval { Self.baseDissolveDuration / speedMultiplier }
+    public var reappearDuration: TimeInterval { Self.baseReappearDuration / speedMultiplier }
+
+    /// Expansion runs along the arc in slot order: slot 1 first.
+    public func expandDelay(forIndex index: Int) -> TimeInterval {
+        Double(max(0, index)) * staggerInterval
+    }
+
+    /// Collapse runs in reverse slot order: the last slot retracts first.
+    public func collapseDelay(forIndex index: Int, slotCount: Int) -> TimeInterval {
+        Double(max(0, slotCount - 1 - index)) * staggerInterval
+    }
+
+    public func expandTotalDuration(slotCount: Int) -> TimeInterval {
+        Double(max(0, slotCount - 1)) * staggerInterval + expandDuration
+    }
+
+    public func collapseTotalDuration(slotCount: Int) -> TimeInterval {
+        Double(max(0, slotCount - 1)) * staggerInterval + collapseDuration
+    }
+
+    public func expandAnimation(forIndex index: Int) -> Animation {
+        .spring(duration: expandDuration, bounce: Self.expandBounce).delay(expandDelay(forIndex: index))
+    }
+
+    public func collapseAnimation(forIndex index: Int, slotCount: Int) -> Animation {
+        .spring(duration: collapseDuration, bounce: 0).delay(collapseDelay(forIndex: index, slotCount: slotCount))
+    }
+
+    public var selectionAnimation: Animation {
+        .spring(duration: Self.baseSelectionDuration / speedMultiplier, bounce: 0.32)
+    }
+
+    public var springBackAnimation: Animation {
+        .spring(duration: Self.baseSpringBackDuration / speedMultiplier, bounce: 0.3)
+    }
+
+    public var reappearAnimation: Animation {
+        .easeOut(duration: reappearDuration)
+    }
+}
+
+// MARK: - Radial Ring View Model
+
+/// Drives the radial ring: staggered expand/collapse, pointer hover with safe-cancel zones, damped card drags,
+/// the running-app quit vortex and dissolve, external file AirDrop state, and haptic feedback.
+///
+/// Side effects (launching, quitting, AirDrop) are delegated through the `on…` callbacks so the same model
+/// can power both the live overlay and a side-effect-free preview.
+@MainActor
+@Observable
+public final class RadialRingViewModel {
+    public private(set) var slots: [LaunchSlot]
+    public private(set) var preferences: AppPreferences
+    public private(set) var layout: RingLayout
+    public private(set) var timing: RingAnimationTiming
+    public private(set) var interaction = InteractionState()
+    public private(set) var dissolveEffect: DissolveEffect?
+    /// Card hidden while its dissolve particles play; it fades back in at its home slot afterwards.
+    public private(set) var hiddenSlotID: UUID?
+    /// Extra geometry scale for hosts smaller than the full panel (e.g. a small preview window).
+    /// Folded into the layout instead of a view scale so Liquid Glass stays aligned with the cards.
+    public private(set) var viewportScale: CGFloat = 1
+
+    /// Called when a card is clicked (or otherwise activated) while the ring accepts input.
+    @ObservationIgnored public var onLaunchRequested: ((LaunchSlot) -> Void)?
+    /// Called when a running-app card is released inside the center vortex.
+    @ObservationIgnored public var onQuitRequested: ((LaunchSlot) -> Void)?
+    /// Called with Finder file URLs dropped inside the `< 80pt` AirDrop zone.
+    @ObservationIgnored public var onFilesDropped: (([URL]) -> Void)?
+
+    @ObservationIgnored private let launchExecutor: LaunchExecutor?
+    @ObservationIgnored private let haptics: HapticService
+    @ObservationIgnored private var phaseTask: Task<Void, Never>?
+    @ObservationIgnored private var dissolveTask: Task<Void, Never>?
+    @ObservationIgnored private var collapseCompletion: (() -> Void)?
+
+    public init(
+        slots: [LaunchSlot],
+        preferences: AppPreferences,
+        launchExecutor: LaunchExecutor? = nil,
+        haptics: HapticService? = nil
+    ) {
+        self.slots = slots
+        self.preferences = preferences
+        self.layout = RingLayout(slotCount: slots.count, cardSize: preferences.cardSize)
+        self.timing = RingAnimationTiming(speedMultiplier: preferences.animationSpeedMultiplier)
+        self.launchExecutor = launchExecutor
+        self.haptics = haptics ?? HapticService()
+        self.haptics.isEnabled = preferences.enableHapticFeedback
+    }
+
+    // MARK: Configuration
+
+    public func update(slots newSlots: [LaunchSlot], preferences newPreferences: AppPreferences) {
+        slots = newSlots
+        preferences = newPreferences
+        rebuildLayout()
+        timing = RingAnimationTiming(speedMultiplier: newPreferences.animationSpeedMultiplier)
+        haptics.isEnabled = newPreferences.enableHapticFeedback
+
+        if let hovered = interaction.hoveredSlotID, !newSlots.contains(where: { $0.id == hovered }) {
+            interaction.selectSlotByKeyboard(nil)
+        }
+    }
+
+    /// Shrinks the ring geometry to fit a smaller host; values are clamped to `0.4...1`.
+    public func setViewportScale(_ scale: CGFloat) {
+        let clamped = min(1, max(0.4, scale.isFinite ? scale : 1))
+        guard abs(clamped - viewportScale) > 0.001 else { return }
+        viewportScale = clamped
+        rebuildLayout()
+    }
+
+    private func rebuildLayout() {
+        layout = RingLayout(slotCount: slots.count, cardScale: preferences.cardSize.scaleFactor * viewportScale)
+    }
+
+    // MARK: Derived State
+
+    /// Target state for every card's arc travel; per-card staggered animations interpolate toward it.
+    public var cardsAreExtended: Bool {
+        switch interaction.phase {
+        case .expanding, .open:
+            return true
+        case .hidden, .collapsing:
+            return false
+        }
+    }
+
+    public var acceptsPointerInput: Bool { cardsAreExtended }
+
+    public var hoveredSlot: LaunchSlot? {
+        interaction.hoveredSlotID.flatMap(slot(withID:))
+    }
+
+    public func slot(withID id: UUID) -> LaunchSlot? {
+        slots.first { $0.id == id }
+    }
+
+    public func isRunning(_ slot: LaunchSlot) -> Bool {
+        launchExecutor?.isRunning(slot) ?? false
+    }
+
+    public func showsRunningIndicator(for slot: LaunchSlot) -> Bool {
+        preferences.showRunningAppIndicator && isRunning(slot)
+    }
+
+    public func cardAnimation(forIndex index: Int) -> Animation {
+        if case .collapsing = interaction.phase {
+            return timing.collapseAnimation(forIndex: index, slotCount: slots.count)
+        }
+        return timing.expandAnimation(forIndex: index)
+    }
+
+    public func dragOffset(for slotID: UUID) -> CGSize {
+        guard let drag = interaction.activeCardDrag, drag.slotID == slotID else { return .zero }
+        return drag.displayOffset
+    }
+
+    public func isShaking(_ slotID: UUID) -> Bool {
+        if case .appQuitVortex(let id, true) = interaction.centerHubState {
+            return id == slotID
+        }
+        return false
+    }
+
+    /// Text shown in the center capsule: the highlighted slot's name, or a hint for the active center context.
+    public var centerCaption: String? {
+        switch interaction.centerHubState {
+        case .appQuitVortex(let id, let isCritical):
+            let name = slot(withID: id)?.displayName ?? ""
+            return L10n.tr(isCritical ? "ring.hint.release_to_quit" : "ring.hint.drag_to_quit", name)
+        case .appDissolving:
+            return nil
+        case .externalFileAirDrop(let isInside):
+            return L10n.tr(isInside ? "ring.hint.release_to_airdrop" : "ring.hint.drag_to_airdrop")
+        case .idle, .safeCancelZone:
+            return hoveredSlot?.displayName
+        }
+    }
+
+    // MARK: Lifecycle
+
+    /// Starts the staggered spring expansion along the arc (slot 1 first, `20ms` apart at `1.0x`).
+    public func expand(mode: InvocationMode = .shortcutPinned) {
+        switch interaction.phase {
+        case .expanding, .open:
+            return
+        case .hidden, .collapsing:
+            break
+        }
+
+        phaseTask?.cancel()
+        collapseCompletion = nil
+        interaction.phase = .expanding(mode)
+
+        let duration = timing.expandTotalDuration(slotCount: slots.count)
+        phaseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard let self, !Task.isCancelled else { return }
+            if case .expanding(let activeMode) = self.interaction.phase {
+                self.interaction.phase = .open(activeMode)
+            }
+        }
+    }
+
+    /// Retracts the cards in reverse order and calls `completion` once the last card has settled.
+    public func collapse(completion: (() -> Void)? = nil) {
+        switch interaction.phase {
+        case .hidden:
+            completion?()
+            return
+        case .collapsing:
+            if let completion {
+                let previous = collapseCompletion
+                collapseCompletion = { previous?(); completion() }
+            }
+            return
+        case .expanding, .open:
+            break
+        }
+
+        phaseTask?.cancel()
+        if interaction.activeCardDrag != nil {
+            withAnimation(timing.springBackAnimation) {
+                _ = interaction.endCardDrag(releasedDistanceFromCenter: .infinity)
+            }
+        }
+        interaction.selectSlotByKeyboard(nil)
+        interaction.phase = .collapsing
+        collapseCompletion = completion
+
+        let duration = timing.collapseTotalDuration(slotCount: slots.count)
+        phaseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard let self, !Task.isCancelled else { return }
+            self.interaction.reset()
+            let finished = self.collapseCompletion
+            self.collapseCompletion = nil
+            finished?()
+        }
+    }
+
+    /// Collapses (if needed) and plays the expansion again.
+    public func replay() {
+        collapse { [weak self] in
+            self?.expand()
+        }
+    }
+
+    // MARK: Pointer Hover
+
+    /// Updates hover from a pointer position relative to the ring center, with safe-cancel zones and a selection tick.
+    public func updatePointer(offsetFromCenter offset: CGSize) {
+        guard acceptsPointerInput else { return }
+        let previous = interaction.hoveredSlotID
+        let candidate = layout.slotIndex(atOffset: offset).flatMap { index in
+            slots.indices.contains(index) ? slots[index].id : nil
+        }
+        interaction.updatePointerHover(
+            candidateSlotID: candidate,
+            distanceFromCenter: hypot(offset.width, offset.height),
+            outerCancelRadius: layout.outerHoverRadius
+        )
+        if let current = interaction.hoveredSlotID, current != previous {
+            haptics.perform(.selectionTick)
+        }
+    }
+
+    public func pointerExited() {
+        guard acceptsPointerInput else { return }
+        interaction.updatePointerHover(
+            candidateSlotID: nil,
+            distanceFromCenter: .infinity,
+            outerCancelRadius: layout.outerHoverRadius
+        )
+    }
+
+    public func activate(slotID: UUID) {
+        guard acceptsPointerInput, let slot = slot(withID: slotID) else { return }
+        onLaunchRequested?(slot)
+    }
+
+    // MARK: Card Drag
+
+    public func updateCardDrag(slotID: UUID, translation: CGSize) {
+        guard acceptsPointerInput,
+              hiddenSlotID != slotID,
+              let index = slots.firstIndex(where: { $0.id == slotID }) else { return }
+
+        if interaction.activeCardDrag == nil {
+            interaction.beginCardDrag(slotID: slotID, isRunningApplication: isRunning(slots[index]))
+        }
+        guard let drag = interaction.activeCardDrag, drag.slotID == slotID else { return }
+
+        let damped = RadialDragDamping.apply(
+            translation: translation,
+            slotIndex: index,
+            layout: layout,
+            allowsInwardTravel: drag.isRunningApplication
+        )
+        let result = interaction.updateCardDrag(
+            translation: damped,
+            cardDistanceFromRingCenter: cardDistanceFromCenter(index: index, offset: damped)
+        )
+        if result.didCrossCriticalBoundary,
+           case .appQuitVortex(_, true) = interaction.centerHubState {
+            haptics.perform(.criticalZoneEntry)
+        }
+    }
+
+    public func endCardDrag(slotID: UUID) {
+        guard let drag = interaction.activeCardDrag,
+              drag.slotID == slotID,
+              let index = slots.firstIndex(where: { $0.id == slotID }) else { return }
+
+        let releaseOffset = drag.displayOffset
+        let distance = cardDistanceFromCenter(index: index, offset: releaseOffset)
+        let willDissolve = drag.isRunningApplication && distance < InteractionState.centerCriticalRadius
+
+        if willDissolve {
+            // Hide the card instantly where it was released; the particles take over from that point.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                hiddenSlotID = slotID
+                _ = interaction.endCardDrag(releasedDistanceFromCenter: distance)
+            }
+            let home = layout.cardCenterOffset(forSlot: index)
+            startDissolve(
+                slot: slots[index],
+                origin: CGSize(width: home.width + releaseOffset.width, height: home.height + releaseOffset.height)
+            )
+        } else {
+            withAnimation(timing.springBackAnimation) {
+                _ = interaction.endCardDrag(releasedDistanceFromCenter: distance)
+            }
+        }
+    }
+
+    private func cardDistanceFromCenter(index: Int, offset: CGSize) -> CGFloat {
+        let home = layout.cardCenterOffset(forSlot: index)
+        return hypot(home.width + offset.width, home.height + offset.height)
+    }
+
+    private func startDissolve(slot: LaunchSlot, origin: CGSize) {
+        dissolveTask?.cancel()
+        let duration = timing.dissolveDuration
+        dissolveEffect = DissolveEffect(
+            slotID: slot.id,
+            origin: origin,
+            startDate: Date(),
+            duration: duration,
+            spread: layout.cardBoxSize.width * 0.55
+        )
+        haptics.perform(.dissolveCommit)
+        onQuitRequested?(slot)
+
+        dissolveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard let self, !Task.isCancelled else { return }
+            self.finishDissolve()
+        }
+    }
+
+    private func finishDissolve() {
+        interaction.finishAppDissolve()
+        dissolveEffect = nil
+        withAnimation(timing.reappearAnimation) {
+            hiddenSlotID = nil
+        }
+    }
+
+    // MARK: External File Drag
+
+    public func isInsideAirDropZone(offsetFromCenter offset: CGSize) -> Bool {
+        hypot(offset.width, offset.height) < InteractionState.airDropDropZoneRadius
+    }
+
+    public func updateExternalFileDrag(offsetFromCenter offset: CGSize) {
+        interaction.updateExternalFileDrag(isDraggingFiles: true, distanceFromCenter: hypot(offset.width, offset.height))
+    }
+
+    public func endExternalFileDrag() {
+        interaction.updateExternalFileDrag(isDraggingFiles: false)
+    }
+
+    public func deliverDroppedFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        onFilesDropped?(urls)
+    }
+}

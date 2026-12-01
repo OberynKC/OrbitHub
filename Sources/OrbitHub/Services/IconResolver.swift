@@ -72,7 +72,9 @@ public final class IconResolver {
         switch target {
         case .application(let path, let bundleIdentifier):
             if fm.fileExists(atPath: path) {
-                return rasterize(workspace.icon(forFile: path), pointSize: pointSize)
+                // Resolve symlinks (e.g. /Applications/Safari.app) so Finder's alias badge is not drawn on the icon.
+                let resolvedPath = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+                return rasterize(workspace.icon(forFile: resolvedPath), pointSize: pointSize)
             }
             if let bundleIdentifier,
                let locatedURL = workspace.urlForApplication(withBundleIdentifier: bundleIdentifier) {
@@ -121,7 +123,10 @@ public final class IconResolver {
         }
         let config = NSImage.SymbolConfiguration(pointSize: pointSize * 0.62, weight: .medium)
         let configured = baseSymbol.withSymbolConfiguration(config) ?? baseSymbol
-        return rasterize(configured, pointSize: pointSize, preserveAspectFit: true)
+        let rendered = rasterize(configured, pointSize: pointSize, preserveAspectFit: true)
+        // Template images take the surrounding foreground color, keeping symbols legible on every card material.
+        rendered.isTemplate = true
+        return rendered
     }
 
     private func rasterize(

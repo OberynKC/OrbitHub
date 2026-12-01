@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import OrbitHub
 
@@ -548,5 +549,430 @@ struct ServicesExecutionTests {
         #expect(hungApp.terminateCallCount == 1)
         #expect(hungApp.forceTerminateCallCount == 1)
         #expect(executor.isRunning(appSlot) == false)
+    }
+}
+
+// MARK: - Phase 2 Test Suites
+
+@MainActor
+private final class MockHapticPerformer: HapticFeedbackPerforming {
+    private(set) var performedPatterns: [NSHapticFeedbackManager.FeedbackPattern] = []
+
+    func perform(_ pattern: NSHapticFeedbackManager.FeedbackPattern) {
+        performedPatterns.append(pattern)
+    }
+}
+
+private func isApproximately(_ lhs: CGFloat, _ rhs: CGFloat, tolerance: CGFloat = 0.001) -> Bool {
+    abs(lhs - rhs) <= tolerance
+}
+
+/// Polls `condition` on the main actor until it holds or `timeout` elapses, tolerating a busy main thread.
+@MainActor
+private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() {
+        if Date() > deadline { return false }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return true
+}
+
+@Suite("Sector Geometry & Radial Layout")
+struct SectorGeometryTests {
+    @Test("Step angle adapts to slot count and the ring grows once the fan exceeds 270°")
+    func adaptiveStepAndArcScaling() {
+        #expect(RingLayout.stepDegrees(forSlotCount: 1) == 30)
+        #expect(RingLayout.stepDegrees(forSlotCount: 6) == 30)
+        #expect(RingLayout.stepDegrees(forSlotCount: 7) == 28)
+        #expect(RingLayout.stepDegrees(forSlotCount: 8) == 28)
+        #expect(RingLayout.stepDegrees(forSlotCount: 9) == 26)
+        #expect(RingLayout.stepDegrees(forSlotCount: 12) == 26)
+
+        let ten = RingLayout(slotCount: 10)
+        let eleven = RingLayout(slotCount: 11)
+        let twelve = RingLayout(slotCount: 12)
+        #expect(ten.arcScale == 1.0)
+        #expect(isApproximately(eleven.arcScale, 286.0 / 270.0))
+        #expect(isApproximately(twelve.arcScale, 312.0 / 270.0))
+        #expect(isApproximately(twelve.outerRadius, RingLayout.baseOuterRadius * 312.0 / 270.0))
+        #expect(twelve.panelSide > ten.panelSide)
+
+        // Card size presets scale radii; out-of-range counts are clamped to 1...12.
+        let large = RingLayout(slotCount: 6, cardSize: .large)
+        #expect(isApproximately(large.innerRadius, RingLayout.baseInnerRadius * 1.15))
+        #expect(RingLayout(slotCount: 0).slotCount == 1)
+        #expect(RingLayout(slotCount: 40).slotCount == 12)
+
+        // Inner radius always stays clear of the 60pt center cancel zone.
+        #expect(RingLayout(slotCount: 3, cardSize: .small).innerRadius > InteractionState.centerCriticalRadius)
+    }
+
+    @Test("Slot 1 sits at 12 o'clock, slots run clockwise, and hit-testing picks the nearest axis")
+    func slotPlacementAndHitTesting() {
+        let layout = RingLayout(slotCount: 6)
+        let d = layout.cardBoxCenterDistance
+
+        let first = layout.cardCenterOffset(forSlot: 0)
+        #expect(isApproximately(first.width, 0))
+        #expect(isApproximately(first.height, -d))
+
+        // Slot 4 (index 3) at 90° lies to the right of the center (screen y grows downward).
+        let fourth = layout.cardCenterOffset(forSlot: 3)
+        #expect(isApproximately(fourth.width, d))
+        #expect(isApproximately(fourth.height, 0))
+
+        #expect(isApproximately(RingLayout.clockwiseAngle(of: CGSize(width: -10, height: 0)).degrees, 270))
+        #expect(layout.slotIndex(atOffset: layout.cardCenterOffset(forSlot: 2)) == 2)
+        // 44° is nearest to the 30° axis (index 1, Δ14°); 46° is nearest to the 60° axis (index 2, Δ14°).
+        #expect(layout.slotIndex(atOffset: RingLayout.polarOffset(angle: .degrees(44), distance: 140)) == 1)
+        #expect(layout.slotIndex(atOffset: RingLayout.polarOffset(angle: .degrees(46), distance: 140)) == 2)
+        // A small wrap-around margin left of 12 o'clock still selects slot 1.
+        #expect(layout.slotIndex(atOffset: RingLayout.polarOffset(angle: .degrees(352), distance: 140)) == 0)
+        // The empty back arc behind the last slot (150°) selects nothing.
+        #expect(layout.slotIndex(atOffset: RingLayout.polarOffset(angle: .degrees(250), distance: 140)) == nil)
+        #expect(layout.slotIndex(atOffset: .zero) == nil)
+    }
+
+    @Test("Cards are broad leaning-edge slices with arcsin fillets that overlap their neighbours")
+    func sectorPathFilletsAndOverlap() {
+        let layout = RingLayout(slotCount: 6)
+        let shape = layout.cardShape
+        let box = layout.cardBoxSize
+        let rect = CGRect(origin: .zero, size: box)
+        let path = shape.path(in: rect).cgPath
+        let ringCenter = CGPoint(x: rect.midX, y: layout.outerRadius)
+
+        func screenPoint(radius: CGFloat, clockwiseDegrees: Double) -> CGPoint {
+            let offset = RingLayout.polarOffset(angle: .degrees(clockwiseDegrees), distance: radius)
+            return CGPoint(x: ringCenter.x + offset.width, y: ringCenter.y + offset.height)
+        }
+
+        // The card is broad: roughly as wide as it is deep, and wider at the outer edge than the inner edge.
+        #expect(box.width > layout.radialDepth * 0.85)
+        let bounds = path.boundingBoxOfPath
+        #expect(bounds.minX >= -0.01 && bounds.maxX <= box.width + 0.01)
+        #expect(bounds.minY >= -0.01 && bounds.maxY <= box.height + 0.01)
+
+        // Body is filled; the ring center and the area beyond the outer arc are not.
+        #expect(path.contains(screenPoint(radius: (layout.innerRadius + layout.outerRadius) / 2, clockwiseDegrees: 0)))
+        #expect(path.contains(screenPoint(radius: layout.outerRadius - 1, clockwiseDegrees: 0)))
+        #expect(!path.contains(ringCenter))
+        #expect(!path.contains(screenPoint(radius: layout.outerRadius + 2, clockwiseDegrees: 0)))
+
+        // Side edges lean only 10° from the axis, so near the inner arc the card is far wider than a radial wedge.
+        let wedgeHalfAngle = layout.outerHalfAngleDegrees
+        #expect(path.contains(screenPoint(radius: layout.innerRadius + 14, clockwiseDegrees: wedgeHalfAngle + 3)))
+
+        // The sharp outer-right corner (edge ∩ outer arc) is trimmed away by the fillet.
+        let d = SectorShape.sideEdgeOffset(outerRadius: layout.outerRadius, outerWidth: layout.outerWidth, sideTilt: layout.sideTilt)
+        let tau = layout.sideTilt.radians
+        let cornerMathAngle = -tau + acos(Double(d / layout.outerRadius))
+        let corner = CGPoint(
+            x: ringCenter.x + layout.outerRadius * CGFloat(cos(cornerMathAngle)),
+            y: ringCenter.y - layout.outerRadius * CGFloat(sin(cornerMathAngle))
+        )
+        let towardCenter = CGPoint(x: rect.midX - corner.x, y: rect.midY - corner.y)
+        let length = hypot(towardCenter.x, towardCenter.y)
+        let nearCorner = CGPoint(x: corner.x + towardCenter.x / length * 1.5, y: corner.y + towardCenter.y / length * 1.5)
+        #expect(layout.cornerRadius > 0)
+        #expect(!path.contains(nearCorner))
+
+        // Neighbouring outer edges overlap slightly for every slot count, giving the stacked fan.
+        for count in 1...12 {
+            let candidate = RingLayout(slotCount: count)
+            #expect(candidate.outerHalfAngleDegrees > candidate.stepDegrees / 2)
+            #expect(candidate.outerHalfAngleDegrees < candidate.stepDegrees)
+        }
+
+        // Corner radius is clamped so fillets never reach across the card axis.
+        let clamped = SectorShape.clampedCornerRadius(500, innerRadius: 86, outerRadius: 196, outerWidth: 108, sideTilt: .degrees(10))
+        #expect(clamped > 0 && clamped < 54)
+        #expect(SectorShape.clampedCornerRadius(12, innerRadius: 0, outerRadius: 196, outerWidth: 108, sideTilt: .degrees(10)) == 0)
+    }
+
+    @Test("Radial drag damping keeps tangential travel free and damps the radial edge linearly")
+    func radialEdgeDamping() {
+        let axis = Angle.degrees(0) // card points to 12 o'clock: outward = −y, tangential = x
+        let tangential = RadialDragDamping.apply(
+            translation: CGSize(width: 40, height: 0),
+            axisAngle: axis,
+            allowsInwardTravel: false,
+            maximumInwardTravel: 140,
+            maximumDampedTravel: 28
+        )
+        #expect(isApproximately(tangential.width, 40))
+        #expect(isApproximately(tangential.height, 0))
+
+        let outward = RadialDragDamping.apply(
+            translation: CGSize(width: 0, height: -50),
+            axisAngle: axis,
+            allowsInwardTravel: true,
+            maximumInwardTravel: 140,
+            maximumDampedTravel: 28
+        )
+        #expect(isApproximately(outward.height, -50 * RadialDragDamping.dampingFactor))
+
+        let outwardCapped = RadialDragDamping.apply(
+            translation: CGSize(width: 0, height: -400),
+            axisAngle: axis,
+            allowsInwardTravel: true,
+            maximumInwardTravel: 140,
+            maximumDampedTravel: 28
+        )
+        #expect(isApproximately(outwardCapped.height, -28))
+
+        let inwardRunning = RadialDragDamping.apply(
+            translation: CGSize(width: 0, height: 90),
+            axisAngle: axis,
+            allowsInwardTravel: true,
+            maximumInwardTravel: 140,
+            maximumDampedTravel: 28
+        )
+        #expect(isApproximately(inwardRunning.height, 90))
+
+        let inwardCappedAtCenter = RadialDragDamping.apply(
+            translation: CGSize(width: 0, height: 400),
+            axisAngle: axis,
+            allowsInwardTravel: true,
+            maximumInwardTravel: 140,
+            maximumDampedTravel: 28
+        )
+        #expect(isApproximately(inwardCappedAtCenter.height, 140))
+
+        let inwardStatic = RadialDragDamping.apply(
+            translation: CGSize(width: 0, height: 50),
+            axisAngle: axis,
+            allowsInwardTravel: false,
+            maximumInwardTravel: 140,
+            maximumDampedTravel: 28
+        )
+        #expect(isApproximately(inwardStatic.height, 50 * RadialDragDamping.dampingFactor))
+
+        // Rotated axis: slot at 90° (3 o'clock) treats +x as outward.
+        let rotated = RadialDragDamping.apply(
+            translation: CGSize(width: 30, height: 20),
+            axisAngle: .degrees(90),
+            allowsInwardTravel: false,
+            maximumInwardTravel: 140,
+            maximumDampedTravel: 28
+        )
+        #expect(isApproximately(rotated.width, 30 * RadialDragDamping.dampingFactor))
+        #expect(isApproximately(rotated.height, 20))
+    }
+}
+
+@Suite("Animation Timing & Center Effects")
+struct AnimationAndEffectsTests {
+    @Test("Expansion staggers 20ms in slot order, collapse runs in reverse, and the speed multiplier scales both")
+    func staggeredTiming() {
+        let normal = RingAnimationTiming(speedMultiplier: 1.0)
+        #expect(isApproximately(CGFloat(normal.staggerInterval), 0.020))
+        #expect(isApproximately(CGFloat(normal.expandDelay(forIndex: 3)), 0.060))
+        #expect(normal.collapseDelay(forIndex: 4, slotCount: 5) == 0)
+        #expect(isApproximately(CGFloat(normal.collapseDelay(forIndex: 0, slotCount: 5)), 0.080))
+        #expect(isApproximately(CGFloat(normal.dissolveDuration), 0.8))
+        #expect(RingAnimationTiming.fadeInFraction == 0.14)
+
+        let fast = RingAnimationTiming(speedMultiplier: 2.0)
+        #expect(isApproximately(CGFloat(fast.expandDelay(forIndex: 3)), 0.030))
+        #expect(isApproximately(CGFloat(fast.expandTotalDuration(slotCount: 6)), CGFloat(normal.expandTotalDuration(slotCount: 6) / 2)))
+
+        #expect(RingAnimationTiming(speedMultiplier: 9).speedMultiplier == 2.0)
+        #expect(RingAnimationTiming(speedMultiplier: 0.1).speedMultiplier == 0.5)
+        #expect(RingAnimationTiming(speedMultiplier: .nan).speedMultiplier == 1.0)
+    }
+
+    @Test("Dissolve particles start at the card, converge on the center, and vanish at 0.8s")
+    func dissolveParticleField() {
+        let origin = CGSize(width: 0, height: -140)
+        let start = CenterEffectsMath.dissolveParticles(progress: 0.02, origin: origin, spread: 30)
+        let end = CenterEffectsMath.dissolveParticles(progress: 1.0, origin: origin, spread: 30)
+
+        #expect(start == CenterEffectsMath.dissolveParticles(progress: 0.02, origin: origin, spread: 30))
+        for particle in start {
+            #expect(hypot(particle.offset.x - origin.width, particle.offset.y - origin.height) <= 36)
+        }
+        for particle in end {
+            #expect(particle.opacity == 0)
+            #expect(hypot(particle.offset.x, particle.offset.y) <= 4.01)
+        }
+
+        let effect = DissolveEffect(slotID: UUID(), origin: origin, startDate: Date(timeIntervalSince1970: 100), duration: 0.8, spread: 30)
+        #expect(isApproximately(CGFloat(effect.progress(at: Date(timeIntervalSince1970: 100.4))), 0.5))
+        #expect(effect.progress(at: Date(timeIntervalSince1970: 105)) == 1)
+    }
+
+    @Test("Vortex particles stay inside the well and the vortex clock accelerates without jumps")
+    func vortexFieldAndClock() {
+        for particle in CenterEffectsMath.vortexParticles(time: 12.3, outerRadius: 72, intensity: 1) {
+            #expect(hypot(particle.offset.x, particle.offset.y) <= 72.01)
+            #expect(particle.opacity >= 0 && particle.opacity <= 1)
+        }
+
+        var clock = VortexClock(startTime: 10, intensity: 0)
+        #expect(isApproximately(CGFloat(clock.effectiveTime(at: 12)), 2))
+        let beforeRetarget = clock.effectiveTime(at: 12)
+        clock.retarget(to: 1, at: 12)
+        #expect(isApproximately(CGFloat(clock.effectiveTime(at: 12)), CGFloat(beforeRetarget)))
+        #expect(isApproximately(CGFloat(clock.intensity(at: 12.125)), 0.5))
+        #expect(clock.intensity(at: 13) == 1)
+        // At full intensity the clock runs (1 + gain) times faster.
+        let rate = (clock.effectiveTime(at: 14) - clock.effectiveTime(at: 13)) / 1
+        #expect(isApproximately(CGFloat(rate), CGFloat(1 + VortexClock.intensityTimeGain)))
+    }
+
+    @Test("AirDrop pulse rings stay inside the drop zone and pulse faster once the file is inside")
+    func airDropPulse() {
+        let rings = CenterEffectsMath.airDropRings(time: 3.7, isInsideDropZone: false, maxRadius: 80)
+        #expect(rings.count == 3)
+        for ring in rings {
+            #expect(ring.radius >= 80 * 0.28 - 0.01 && ring.radius <= 80.01)
+        }
+        #expect(CenterEffectsMath.airDropPulsePeriod(isInsideDropZone: true) < CenterEffectsMath.airDropPulsePeriod(isInsideDropZone: false))
+        let breath = CenterEffectsMath.breathingScale(time: 0.275, isInsideDropZone: true)
+        #expect(breath > 1.0 && breath <= 1.08)
+    }
+}
+
+@Suite("Haptics & Radial Ring View Model")
+@MainActor
+struct RingInteractionTests {
+    @Test("HapticService honours the preference switch and thins out rapid selection ticks")
+    func hapticThrottling() {
+        var now: TimeInterval = 100
+        let performer = MockHapticPerformer()
+        let service = HapticService(isEnabled: true, performer: performer, clock: { now })
+
+        #expect(service.perform(.selectionTick))
+        now += 0.010
+        #expect(!service.perform(.selectionTick))
+        #expect(service.perform(.criticalZoneEntry))
+        now += 0.030
+        #expect(service.perform(.selectionTick))
+        #expect(performer.performedPatterns == [.alignment, .levelChange, .alignment])
+
+        service.isEnabled = false
+        now += 1
+        #expect(!service.perform(.dissolveCommit))
+        #expect(performer.performedPatterns.count == 3)
+    }
+
+    @Test("Hover ticks once per new card and clears in the center and outside the ring")
+    func hoverSelectionFlow() async {
+        let slots = (1...6).map { LaunchSlot(displayName: "Item \($0)", target: .url(urlString: "https://example.com/\($0)")) }
+        let performer = MockHapticPerformer()
+        let model = RadialRingViewModel(
+            slots: slots,
+            preferences: AppPreferences(animationSpeedMultiplier: 2.0),
+            haptics: HapticService(performer: performer, clock: { ProcessInfo.processInfo.systemUptime })
+        )
+
+        // Hidden rings ignore the pointer.
+        model.updatePointer(offsetFromCenter: model.layout.cardCenterOffset(forSlot: 1))
+        #expect(model.interaction.hoveredSlotID == nil)
+
+        model.expand()
+        #expect(model.cardsAreExtended)
+        model.updatePointer(offsetFromCenter: model.layout.cardCenterOffset(forSlot: 1))
+        #expect(model.interaction.hoveredSlotID == slots[1].id)
+        #expect(model.centerCaption == "Item 2")
+        model.updatePointer(offsetFromCenter: model.layout.cardCenterOffset(forSlot: 1))
+        #expect(performer.performedPatterns.count == 1)
+
+        model.updatePointer(offsetFromCenter: CGSize(width: 10, height: 10))
+        #expect(model.interaction.hoveredSlotID == nil)
+        #expect(model.interaction.centerHubState == .safeCancelZone)
+
+        model.updatePointer(offsetFromCenter: CGSize(width: 0, height: -model.layout.outerHoverRadius - 5))
+        #expect(model.interaction.hoveredSlotID == nil)
+
+        // Stays in `.expanding` until the last staggered card has settled.
+        #expect(model.interaction.phase == .expanding(.shortcutPinned))
+        #expect(await waitUntil(timeout: 3) { model.interaction.phase == .open(.shortcutPinned) })
+
+        var collapsed = false
+        model.collapse { collapsed = true }
+        #expect(model.interaction.phase == .collapsing)
+        #expect(!model.cardsAreExtended)
+        #expect(await waitUntil(timeout: 3) { collapsed })
+        #expect(model.interaction.phase == .hidden)
+    }
+
+    @Test("Running app card triggers the vortex, buzzes on entry, dissolves in the center, and fades back in")
+    func runningAppDragDissolve() async {
+        let workspace = MockLaunchWorkspace()
+        let appURL = URL(fileURLWithPath: "/Applications/MockEditor.app", isDirectory: true)
+        workspace.mockRunningApps = [MockRunningApp(pid: 77, bundleIdentifier: "org.orbithub.mock.editor", bundleURL: appURL)]
+        let executor = LaunchExecutor(workspace: workspace, observeWorkspaceNotifications: false)
+
+        let appSlot = LaunchSlot(displayName: "MockEditor", target: .application(path: appURL.path, bundleIdentifier: "org.orbithub.mock.editor"))
+        let folderSlot = LaunchSlot(displayName: "Docs", target: .fileSystem(path: "/Users/Shared", isDirectory: true))
+        let performer = MockHapticPerformer()
+        let model = RadialRingViewModel(
+            slots: [appSlot, folderSlot],
+            preferences: AppPreferences(animationSpeedMultiplier: 2.0),
+            launchExecutor: executor,
+            haptics: HapticService(performer: performer)
+        )
+        var quitRequests: [UUID] = []
+        model.onQuitRequested = { quitRequests.append($0.id) }
+        model.expand()
+
+        // A folder card is damped toward the center and springs back without a vortex.
+        model.updateCardDrag(slotID: folderSlot.id, translation: CGSize(width: 0, height: 0))
+        model.updateCardDrag(slotID: folderSlot.id, translation: RingLayout.polarOffset(angle: .degrees(210), distance: 100))
+        #expect(model.interaction.centerHubState == .idle)
+        model.endCardDrag(slotID: folderSlot.id)
+        #expect(model.interaction.activeCardDrag == nil)
+        #expect(quitRequests.isEmpty)
+
+        // Slot 1 points to 12 o'clock, so dragging straight down moves it toward the center.
+        let toCenter = model.layout.cardBoxCenterDistance
+        model.updateCardDrag(slotID: appSlot.id, translation: CGSize(width: 0, height: 20))
+        #expect(model.interaction.centerHubState == .appQuitVortex(slotID: appSlot.id, isInsideCriticalZone: false))
+        #expect(model.centerCaption == L10n.tr("ring.hint.drag_to_quit", "MockEditor"))
+
+        model.updateCardDrag(slotID: appSlot.id, translation: CGSize(width: 0, height: toCenter - 20))
+        #expect(model.interaction.centerHubState == .appQuitVortex(slotID: appSlot.id, isInsideCriticalZone: true))
+        #expect(model.isShaking(appSlot.id))
+        #expect(performer.performedPatterns.contains(.levelChange))
+
+        model.endCardDrag(slotID: appSlot.id)
+        #expect(model.interaction.centerHubState == .appDissolving(slotID: appSlot.id))
+        #expect(model.hiddenSlotID == appSlot.id)
+        #expect(model.dissolveEffect?.slotID == appSlot.id)
+        #expect(quitRequests == [appSlot.id])
+        #expect(performer.performedPatterns.last == .generic)
+
+        #expect(await waitUntil(timeout: 3) { model.dissolveEffect == nil })
+        #expect(model.interaction.centerHubState == .idle)
+        #expect(model.dissolveEffect == nil)
+        #expect(model.hiddenSlotID == nil)
+    }
+
+    @Test("External file drags show the AirDrop indicator and only deliver drops inside the 80pt zone")
+    func externalFileAirDropState() {
+        let model = RadialRingViewModel(
+            slots: [LaunchSlot(displayName: "Web", target: .url(urlString: "https://example.com"))],
+            preferences: AppPreferences(),
+            haptics: HapticService(performer: MockHapticPerformer())
+        )
+        var delivered: [URL] = []
+        model.onFilesDropped = { delivered = $0 }
+        model.expand()
+
+        model.updateExternalFileDrag(offsetFromCenter: CGSize(width: 0, height: 120))
+        #expect(model.interaction.centerHubState == .externalFileAirDrop(isInsideDropZone: false))
+        model.updateExternalFileDrag(offsetFromCenter: CGSize(width: 20, height: 30))
+        #expect(model.interaction.centerHubState == .externalFileAirDrop(isInsideDropZone: true))
+        #expect(model.centerCaption == L10n.tr("ring.hint.release_to_airdrop"))
+        #expect(model.isInsideAirDropZone(offsetFromCenter: CGSize(width: 20, height: 30)))
+        #expect(!model.isInsideAirDropZone(offsetFromCenter: CGSize(width: 0, height: 90)))
+
+        model.endExternalFileDrag()
+        #expect(model.interaction.centerHubState == .idle)
+        model.deliverDroppedFiles([URL(fileURLWithPath: "/tmp/report.pdf")])
+        #expect(delivered.map(\.lastPathComponent) == ["report.pdf"])
     }
 }

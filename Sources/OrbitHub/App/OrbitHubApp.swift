@@ -6,9 +6,18 @@ import UniformTypeIdentifiers
 final class OrbitHubAppDelegate: NSObject, NSApplicationDelegate {
     let slotStore = SlotStore()
     let launchExecutor = LaunchExecutor()
+    private var ringPreviewController: RingPreviewWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+    }
+
+    /// Opens the radial ring preview, rebuilding it from the current slots each time it is reopened.
+    func showRingPreview() {
+        if ringPreviewController?.isVisible != true {
+            ringPreviewController = RingPreviewWindowController(slotStore: slotStore, launchExecutor: launchExecutor)
+        }
+        ringPreviewController?.present()
     }
 }
 
@@ -20,7 +29,8 @@ struct OrbitHubApp: App {
         MenuBarExtra(L10n.tr("app.name"), systemImage: "circle.hexagongrid") {
             StatusBarMenuContent(
                 slotStore: appDelegate.slotStore,
-                launchExecutor: appDelegate.launchExecutor
+                launchExecutor: appDelegate.launchExecutor,
+                onPreviewRing: { appDelegate.showRingPreview() }
             )
         }
     }
@@ -29,6 +39,7 @@ struct OrbitHubApp: App {
 private struct StatusBarMenuContent: View {
     let slotStore: SlotStore
     let launchExecutor: LaunchExecutor
+    let onPreviewRing: () -> Void
 
     var body: some View {
         Text(L10n.tr("menu.slot_count_format", slotStore.slots.count))
@@ -48,6 +59,12 @@ private struct StatusBarMenuContent: View {
                     }
                 }
             }
+        }
+
+        Divider()
+
+        Button(L10n.tr("menu.preview_ring")) {
+            onPreviewRing()
         }
 
         Divider()

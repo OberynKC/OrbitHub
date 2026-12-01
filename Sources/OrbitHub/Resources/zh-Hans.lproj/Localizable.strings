@@ -43,3 +43,23 @@
 "error.launch.path_not_found" = "目标文件或文件夹不存在：%@";
 "error.launch.invalid_url" = "无效的 URL 链接格式：%@";
 "error.launch.open_failed" = "系统无法打开目标项目：%@";
+
+/* 扇环圆心提示 */
+"ring.hint.drag_to_quit" = "拖至圆心以退出 %@";
+"ring.hint.release_to_quit" = "松开以退出 %@";
+"ring.hint.drag_to_airdrop" = "拖至圆心以隔空投送";
+"ring.hint.release_to_airdrop" = "松开以隔空投送";
+
+/* 扇环预览 */
+"menu.preview_ring" = "预览扇环…";
+"preview.title" = "OrbitHub 扇环预览";
+"preview.material" = "材质";
+"preview.size" = "卡片尺寸";
+"preview.slot_count_format" = "%d 个槽位";
+"preview.upright" = "图标保持正立";
+"preview.running_indicator" = "运行圆点";
+"preview.haptics" = "触感反馈";
+"preview.speed_format" = "动画速率 %.1fx";
+"preview.replay" = "重新展开";
+"preview.sample_slot_format" = "示例 %d";
+"preview.hint" = "仅供预览：此窗口不会启动或退出任何程序。将运行中应用的卡片拖向圆心可查看引力漩涡，在圆心内松开可查看粒子消散；将 Finder 文件拖到扇环上可查看隔空投送指示器。";
