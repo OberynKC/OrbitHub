@@ -1,6 +1,11 @@
 /* 应用与菜单栏 */
 "app.name" = "OrbitHub";
 "menu.quick_launch" = "快速启动";
+"menu.open_ring" = "唤起扇环";
+"menu.open_ring_format" = "唤起扇环 (%@)";
+"menu.trigger_active" = "全局热键已启用";
+"menu.accessibility_needed" = "需要辅助功能权限";
+"menu.grant_accessibility" = "授予辅助功能权限…";
 "menu.empty_slots" = "暂无预设槽位";
 "menu.slot_count_format" = "已配置 %d 个槽位";
 "menu.settings" = "设置…";

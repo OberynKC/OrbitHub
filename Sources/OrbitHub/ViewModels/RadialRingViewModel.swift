@@ -100,6 +100,8 @@ public final class RadialRingViewModel {
     @ObservationIgnored public var onQuitRequested: ((LaunchSlot) -> Void)?
     /// Called with Finder file URLs dropped inside the `< 80pt` AirDrop zone.
     @ObservationIgnored public var onFilesDropped: (([URL]) -> Void)?
+    /// Called when the user cancels the ring via `Esc` or clicking a blank safe-cancel area.
+    @ObservationIgnored public var onCancelRequested: (() -> Void)?
 
     @ObservationIgnored private let launchExecutor: LaunchExecutor?
     @ObservationIgnored private let haptics: HapticService
@@ -161,6 +163,23 @@ public final class RadialRingViewModel {
     }
 
     public var acceptsPointerInput: Bool { cardsAreExtended }
+
+    public var invocationMode: InvocationMode? {
+        switch interaction.phase {
+        case .expanding(let mode), .open(let mode):
+            return mode
+        case .hidden, .collapsing:
+            return nil
+        }
+    }
+
+    public var isVisibleOrAnimating: Bool {
+        interaction.phase != .hidden
+    }
+
+    public var acceptsKeyboardInput: Bool {
+        cardsAreExtended && interaction.activeCardDrag == nil && dissolveEffect == nil
+    }
 
     public var hoveredSlot: LaunchSlot? {
         interaction.hoveredSlotID.flatMap(slot(withID:))
@@ -312,6 +331,118 @@ public final class RadialRingViewModel {
     public func activate(slotID: UUID) {
         guard acceptsPointerInput, let slot = slot(withID: slotID) else { return }
         onLaunchRequested?(slot)
+    }
+
+    /// Returns `true` when `offset` falls inside the `< 60pt` center blank zone, outside the outer ring, or in the empty back arc.
+    public func isBlankArea(offsetFromCenter offset: CGSize) -> Bool {
+        let distance = hypot(offset.width, offset.height)
+        if distance < InteractionState.centerCriticalRadius || distance > layout.outerHoverRadius {
+            return true
+        }
+        return layout.slotIndex(atOffset: offset) == nil
+    }
+
+    /// Requests safe cancellation when the user clicks a blank area of the overlay.
+    public func cancelFromBlankArea() {
+        guard acceptsPointerInput, interaction.activeCardDrag == nil else { return }
+        if case .externalFileAirDrop = interaction.centerHubState { return }
+        if case .appDissolving = interaction.centerHubState { return }
+        onCancelRequested?()
+    }
+
+    /// Evaluates which slot (if any) should launch when the hold-summon modifier key is released.
+    /// Returns `nil` inside the safe-cancel zone (`< 60pt` center or outside the ring) or during an active drag/dissolve.
+    public func resolveHoldModifierRelease() -> LaunchSlot? {
+        guard invocationMode == .holdModifier else { return nil }
+        guard interaction.activeCardDrag == nil else { return nil }
+        if case .appDissolving = interaction.centerHubState { return nil }
+        if interaction.centerHubState == .safeCancelZone { return nil }
+        return hoveredSlot
+    }
+
+    // MARK: Keyboard Navigation
+
+    /// Dispatches a parsed keyboard command while the overlay is open (`DESIGN.md` §2.1).
+    @discardableResult
+    public func handleKeyboardCommand(_ command: RingKeyboardCommand) -> Bool {
+        switch command {
+        case .cancel:
+            guard isVisibleOrAnimating else { return false }
+            onCancelRequested?()
+            return true
+        case .confirmSelection:
+            return confirmCurrentSelection()
+        case .stepSelection(let delta):
+            return stepSelection(delta: delta)
+        case .activateNumber(let number):
+            return activateSlot(atOneBasedNumber: number)
+        case .selectLetter(let letter):
+            return selectNextSlot(matchingLetter: letter)
+        }
+    }
+
+    /// Cycles selection clockwise (`delta > 0`) or counter-clockwise (`delta < 0`) with wrap-around.
+    @discardableResult
+    public func stepSelection(delta: Int) -> Bool {
+        guard acceptsKeyboardInput, !slots.isEmpty, delta != 0 else { return false }
+        let count = slots.count
+        let nextIndex: Int
+        if let currentID = interaction.hoveredSlotID,
+           let currentIndex = slots.firstIndex(where: { $0.id == currentID }) {
+            let step = delta % count
+            nextIndex = (currentIndex + step + count) % count
+        } else {
+            nextIndex = delta > 0 ? 0 : count - 1
+        }
+        interaction.selectSlotByKeyboard(slots[nextIndex].id)
+        haptics.perform(.selectionTick)
+        return true
+    }
+
+    /// Directly launches the 1-based slot number (`1...9`) when that slot exists.
+    @discardableResult
+    public func activateSlot(atOneBasedNumber number: Int) -> Bool {
+        guard acceptsKeyboardInput, number >= 1, number <= slots.count else { return false }
+        let slot = slots[number - 1]
+        interaction.selectSlotByKeyboard(slot.id)
+        onLaunchRequested?(slot)
+        return true
+    }
+
+    /// Highlights the next slot matching `rawLetter` (cycling through duplicates when pressed repeatedly).
+    @discardableResult
+    public func selectNextSlot(matchingLetter rawLetter: String) -> Bool {
+        guard acceptsKeyboardInput, !slots.isEmpty else { return false }
+        let targetLetter = rawLetter.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !targetLetter.isEmpty else { return false }
+
+        let matchingIndices = slots.indices.filter { slots[$0].effectiveShortcutLetter == targetLetter }
+        guard !matchingIndices.isEmpty else { return false }
+
+        let chosenIndex: Int
+        if let currentID = interaction.hoveredSlotID,
+           let currentSlotIndex = slots.firstIndex(where: { $0.id == currentID }),
+           let matchPosition = matchingIndices.firstIndex(of: currentSlotIndex) {
+            chosenIndex = matchingIndices[(matchPosition + 1) % matchingIndices.count]
+        } else {
+            chosenIndex = matchingIndices[0]
+        }
+
+        interaction.selectSlotByKeyboard(slots[chosenIndex].id)
+        haptics.perform(.selectionTick)
+        return true
+    }
+
+    /// Launches the currently highlighted slot (triggered by Return / Enter in pinned mode).
+    @discardableResult
+    public func confirmCurrentSelection() -> Bool {
+        guard acceptsKeyboardInput,
+              interaction.centerHubState != .safeCancelZone,
+              let slot = hoveredSlot else {
+            return false
+        }
+        onLaunchRequested?(slot)
+        return true
     }
 
     // MARK: Card Drag

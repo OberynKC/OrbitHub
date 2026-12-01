@@ -10,6 +10,9 @@ struct RadialRingView: View {
     static let coordinateSpaceName = "OrbitHub.RadialRing"
 
     let viewModel: RadialRingViewModel
+    /// Enabled in standalone SwiftUI hosts (such as the preview window); disabled in `OverlayPanelController`
+    /// where the AppKit `NSDraggingDestination` container owns external file drops.
+    var enablesSwiftUIFileDrop: Bool = true
 
     var body: some View {
         let layout = viewModel.layout
@@ -17,6 +20,13 @@ struct RadialRingView: View {
         let center = CGPoint(x: side / 2, y: side / 2)
 
         ZStack {
+            // Blank-area safe cancel: clicking the center blank zone, empty back arc, or outer margin dismisses the ring.
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    viewModel.cancelFromBlankArea()
+                }
+
             CenterEffectsView(
                 hubState: viewModel.interaction.centerHubState,
                 dissolve: viewModel.dissolveEffect
@@ -51,7 +61,11 @@ struct RadialRingView: View {
                 viewModel.pointerExited()
             }
         }
-        .onDrop(of: [.fileURL], delegate: RingFileDropDelegate(viewModel: viewModel, center: center))
+        .modifier(ConditionalFileDropModifier(
+            isEnabled: enablesSwiftUIFileDrop,
+            viewModel: viewModel,
+            center: center
+        ))
         .animation(viewModel.timing.selectionAnimation, value: viewModel.interaction.hoveredSlotID)
         .animation(viewModel.timing.selectionAnimation, value: viewModel.centerCaption)
     }
@@ -264,6 +278,20 @@ struct CenterCaptionCapsule: View {
 }
 
 // MARK: - External File Drop
+
+private struct ConditionalFileDropModifier: ViewModifier {
+    let isEnabled: Bool
+    let viewModel: RadialRingViewModel
+    let center: CGPoint
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.onDrop(of: [.fileURL], delegate: RingFileDropDelegate(viewModel: viewModel, center: center))
+        } else {
+            content
+        }
+    }
+}
 
 /// Tracks Finder file drags over the ring and forwards drops inside the `< 80pt` AirDrop zone.
 struct RingFileDropDelegate: DropDelegate {

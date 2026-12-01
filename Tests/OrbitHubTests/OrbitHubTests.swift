@@ -976,3 +976,444 @@ struct RingInteractionTests {
         #expect(delivered.map(\.lastPathComponent) == ["report.pdf"])
     }
 }
+
+// MARK: - Phase 3 Test Suites
+
+@MainActor
+private final class MockAirDropPerformer: AirDropSharingPerforming {
+    var isAvailable: Bool = true
+    private(set) var sharedBatches: [[URL]] = []
+
+    func canPerformAirDrop(with urls: [URL]) -> Bool {
+        isAvailable && !urls.isEmpty
+    }
+
+    func performAirDrop(with urls: [URL]) {
+        sharedBatches.append(urls)
+    }
+}
+
+@Suite("GlobalTriggerEngine & Keyboard Parser")
+struct GlobalTriggerEngineTests {
+    @Test("Hold modifier arms, summons on timer, and emits releaseHold when released while open")
+    func holdModifierFullLifecycle() {
+        var engine = GlobalTriggerEngine(preferences: AppPreferences(
+            holdModifier: .option,
+            holdThresholdMilliseconds: 180
+        ))
+
+        let press = engine.handle(.flagsChanged(modifiers: [.option]))
+        #expect(!press.shouldConsumeEvent)
+        #expect(press.actions == [.startHoldTimer(durationMilliseconds: 180)])
+        #expect(engine.holdPhase == .arming)
+
+        let summon = engine.holdTimerFired()
+        #expect(summon == [.summonHold])
+        #expect(engine.holdPhase == .triggered)
+
+        engine.updateRingState(isOpen: true, mode: .holdModifier)
+        let release = engine.handle(.flagsChanged(modifiers: []))
+        #expect(release.actions == [.releaseHold])
+        #expect(engine.holdPhase == .idle)
+    }
+
+    @Test("Early release, intervening keys, extra modifiers, and mouse clicks cancel hold arming cleanly")
+    func holdModifierCancellationGuards() {
+        var engine = GlobalTriggerEngine(preferences: AppPreferences(
+            holdModifier: .option,
+            holdThresholdMilliseconds: 200
+        ))
+
+        // 1. Released before threshold elapses
+        _ = engine.handle(.flagsChanged(modifiers: [.option]))
+        let earlyRelease = engine.handle(.flagsChanged(modifiers: []))
+        #expect(earlyRelease.actions == [.cancelHoldTimer])
+        #expect(engine.holdTimerFired().isEmpty)
+
+        // 2. Intervening regular key (e.g. Option+C) cancels timer and passes event through
+        _ = engine.handle(.flagsChanged(modifiers: [.option]))
+        let keyDuringHold = engine.handle(.keyDown(keyCode: 8, modifiers: [.option], characters: "c", isAutoRepeat: false))
+        #expect(!keyDuringHold.shouldConsumeEvent)
+        #expect(keyDuringHold.actions == [.cancelHoldTimer])
+        #expect(engine.holdPhase == .disqualified)
+        #expect(engine.holdTimerFired().isEmpty)
+        _ = engine.handle(.flagsChanged(modifiers: []))
+        #expect(engine.holdPhase == .idle)
+
+        // 3. Adding another modifier (Option+Command) cancels timer and stays disqualified until Option is released
+        _ = engine.handle(.flagsChanged(modifiers: [.option]))
+        let addedCommand = engine.handle(.flagsChanged(modifiers: [.option, .command]))
+        #expect(addedCommand.actions == [.cancelHoldTimer])
+        #expect(engine.holdPhase == .disqualified)
+        let releasedCommandOnly = engine.handle(.flagsChanged(modifiers: [.option]))
+        #expect(releasedCommandOnly.actions.isEmpty)
+        #expect(engine.holdPhase == .disqualified)
+        _ = engine.handle(.flagsChanged(modifiers: []))
+        #expect(engine.holdPhase == .idle)
+
+        // 4. Mouse click during hold window (Option+Click) cancels timer
+        _ = engine.handle(.flagsChanged(modifiers: [.option]))
+        let clickDuringHold = engine.handle(.mouseDown)
+        #expect(clickDuringHold.actions == [.cancelHoldTimer])
+        #expect(engine.holdPhase == .disqualified)
+        _ = engine.handle(.flagsChanged(modifiers: []))
+
+        // 5. Disabled hold modifier never starts a timer
+        _ = engine.applyPreferences(AppPreferences(holdModifier: .disabled))
+        let disabledPress = engine.handle(.flagsChanged(modifiers: [.option]))
+        #expect(disabledPress.actions.isEmpty)
+    }
+
+    @Test("Toggle shortcut cancels pending hold timer, consumes event, ignores repeats, and respects suspension")
+    func toggleShortcutAndSuspension() {
+        var engine = GlobalTriggerEngine(preferences: AppPreferences(
+            holdModifier: .option,
+            holdThresholdMilliseconds: 180,
+            toggleShortcut: .defaultOptionSpace
+        ))
+
+        // Pressing Option starts hold timer; pressing Space cancels it and triggers toggle shortcut
+        _ = engine.handle(.flagsChanged(modifiers: [.option]))
+        let toggle = engine.handle(.keyDown(
+            keyCode: KeyShortcut.spaceVirtualKeyCode,
+            modifiers: [.option],
+            characters: " ",
+            isAutoRepeat: false
+        ))
+        #expect(toggle.shouldConsumeEvent)
+        #expect(toggle.actions == [.cancelHoldTimer, .toggleShortcutPressed])
+
+        // Auto-repeat stays consumed without double-toggling
+        let repeatToggle = engine.handle(.keyDown(
+            keyCode: KeyShortcut.spaceVirtualKeyCode,
+            modifiers: [.option],
+            characters: " ",
+            isAutoRepeat: true
+        ))
+        #expect(repeatToggle.shouldConsumeEvent)
+        #expect(repeatToggle.actions.isEmpty)
+
+        // Releasing Option after opening pinned mode does NOT emit releaseHold
+        engine.updateRingState(isOpen: true, mode: .shortcutPinned)
+        let releaseAfterToggle = engine.handle(.flagsChanged(modifiers: []))
+        #expect(releaseAfterToggle.actions.isEmpty)
+
+        // Suspending while recording shortcuts passes all events through untouched
+        engine.updateRingState(isOpen: false, mode: nil)
+        _ = engine.handle(.flagsChanged(modifiers: [.option]))
+        let cancelOnSuspend = engine.setSuspended(true)
+        #expect(cancelOnSuspend == [.cancelHoldTimer])
+
+        let suspendedToggle = engine.handle(.keyDown(
+            keyCode: KeyShortcut.spaceVirtualKeyCode,
+            modifiers: [.option],
+            characters: " ",
+            isAutoRepeat: false
+        ))
+        #expect(!suspendedToggle.shouldConsumeEvent)
+        #expect(suspendedToggle.actions.isEmpty)
+    }
+
+    @Test("Open-ring keyboard commands parse Esc in all modes and arrows/Tab/digits/letters in pinned mode")
+    func openRingKeyboardCommands() {
+        var engine = GlobalTriggerEngine(preferences: AppPreferences())
+
+        // In hold mode: Esc cancels and disqualifies the active hold; letters are not hijacked
+        _ = engine.handle(.flagsChanged(modifiers: [.option]))
+        _ = engine.holdTimerFired()
+        engine.updateRingState(isOpen: true, mode: .holdModifier)
+
+        let escInHold = engine.handle(.keyDown(keyCode: 53, modifiers: [.option], characters: nil, isAutoRepeat: false))
+        #expect(escInHold.shouldConsumeEvent)
+        #expect(escInHold.actions == [.ringKeyboardCommand(.cancel)])
+        #expect(engine.holdPhase == .disqualified)
+
+        // Releasing Option after Esc does not trigger releaseHold
+        engine.updateRingState(isOpen: false, mode: nil)
+        #expect(engine.handle(.flagsChanged(modifiers: [])).actions.isEmpty)
+
+        // In pinned mode: Tab, Shift-Tab, arrows, digits 1–9, letters, and Enter all parse and consume
+        engine.updateRingState(isOpen: true, mode: .shortcutPinned)
+
+        let tabNext = engine.handle(.keyDown(keyCode: 48, modifiers: [], characters: "\t", isAutoRepeat: false))
+        #expect(tabNext.shouldConsumeEvent && tabNext.actions == [.ringKeyboardCommand(.stepSelection(delta: 1))])
+
+        let shiftTabPrev = engine.handle(.keyDown(keyCode: 48, modifiers: [.shift], characters: "\t", isAutoRepeat: false))
+        #expect(shiftTabPrev.shouldConsumeEvent && shiftTabPrev.actions == [.ringKeyboardCommand(.stepSelection(delta: -1))])
+
+        let arrowLeft = engine.handle(.keyDown(keyCode: 123, modifiers: [], characters: nil, isAutoRepeat: false))
+        #expect(arrowLeft.shouldConsumeEvent && arrowLeft.actions == [.ringKeyboardCommand(.stepSelection(delta: -1))])
+
+        let digit3 = engine.handle(.keyDown(keyCode: 20, modifiers: [], characters: "3", isAutoRepeat: false))
+        #expect(digit3.shouldConsumeEvent && digit3.actions == [.ringKeyboardCommand(.activateNumber(3))])
+
+        // Chinese IME fallback via ANSI keyCode (keyCode 1 = S even when characters is nil/non-ASCII)
+        let letterS = engine.handle(.keyDown(keyCode: 1, modifiers: [], characters: "ㄙ", isAutoRepeat: false))
+        #expect(letterS.shouldConsumeEvent && letterS.actions == [.ringKeyboardCommand(.selectLetter("S"))])
+
+        let enterKey = engine.handle(.keyDown(keyCode: 36, modifiers: [], characters: "\r", isAutoRepeat: false))
+        #expect(enterKey.shouldConsumeEvent && enterKey.actions == [.ringKeyboardCommand(.confirmSelection)])
+
+        // Command-modified keys are not hijacked as letter lookups
+        let cmdQ = engine.handle(.keyDown(keyCode: 12, modifiers: [.command], characters: "q", isAutoRepeat: false))
+        #expect(!cmdQ.shouldConsumeEvent && cmdQ.actions.isEmpty)
+
+        // CGEventFlags conversion ignores CapsLock and NumericPad
+        let flags: CGEventFlags = [.maskAlternate, .maskAlphaShift, .maskNumericPad]
+        #expect(ShortcutModifiers(cgEventFlags: flags) == [.option])
+    }
+}
+
+@Suite("AirDropService & Overlay Geometry")
+@MainActor
+struct AirDropAndOverlayGeometryTests {
+    @Test("AirDropService deduplicates existing file URLs, reads pasteboards, and reports delivery outcomes")
+    func airDropFilteringAndDelivery() throws {
+        let tempRoot = try makeTemporaryDirectory(prefix: "OrbitHubAirDrop")
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let fileA = tempRoot.appendingPathComponent("Contract.pdf")
+        let fileB = tempRoot.appendingPathComponent("Notes.txt")
+        let missing = tempRoot.appendingPathComponent("Missing.pdf")
+        try Data("pdf".utf8).write(to: fileA)
+        try Data("txt".utf8).write(to: fileB)
+
+        let performer = MockAirDropPerformer()
+        let service = AirDropService(performer: performer)
+
+        let webURL = try #require(URL(string: "https://example.com"))
+        let filtered = service.filterExistingFileURLs([fileA, missing, webURL, fileA, fileB])
+        #expect(filtered == [fileA.standardizedFileURL, fileB.standardizedFileURL])
+
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.writeObjects([fileA as NSURL, fileB as NSURL])
+        let extracted = service.extractFileURLs(from: pasteboard)
+        #expect(extracted == [fileA.standardizedFileURL, fileB.standardizedFileURL])
+
+        #expect(service.sendViaAirDrop([fileA, missing, fileB]) == .started(fileCount: 2))
+        #expect(performer.sharedBatches.count == 1)
+        #expect(performer.sharedBatches[0] == [fileA.standardizedFileURL, fileB.standardizedFileURL])
+
+        #expect(service.sendViaAirDrop([missing, webURL]) == .noValidFiles)
+
+        performer.isAvailable = false
+        #expect(service.sendViaAirDrop([fileA]) == .serviceUnavailable)
+    }
+
+    @Test("OverlayPanelGeometry anchors at cursor or screen center, clamps to screen bounds, and flips y-axis")
+    func overlayPanelPlacementAndCoordinates() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        // Cursor near middle -> centered directly on cursor
+        let midFrame = OverlayPanelGeometry.panelFrame(
+            side: 500,
+            cursorLocation: CGPoint(x: 700, y: 450),
+            screenFrame: screen,
+            anchorAtScreenCenter: false
+        )
+        #expect(midFrame == CGRect(x: 450, y: 200, width: 500, height: 500))
+
+        // Cursor near bottom-left corner -> clamped inside screenFrame
+        let clampedFrame = OverlayPanelGeometry.panelFrame(
+            side: 500,
+            cursorLocation: CGPoint(x: 40, y: 30),
+            screenFrame: screen,
+            anchorAtScreenCenter: false
+        )
+        #expect(clampedFrame == CGRect(x: 0, y: 0, width: 500, height: 500))
+
+        // Screen-center anchoring ignores cursor position
+        let centeredFrame = OverlayPanelGeometry.panelFrame(
+            side: 500,
+            cursorLocation: CGPoint(x: 40, y: 30),
+            screenFrame: screen,
+            anchorAtScreenCenter: true
+        )
+        #expect(centeredFrame == CGRect(x: 470, y: 200, width: 500, height: 500))
+
+        // Viewport scale stays 1.0 on roomy screens and shrinks cleanly on compact screens
+        #expect(OverlayPanelGeometry.viewportScale(fullPanelSide: 520, screenFrame: screen) == 1.0)
+        let smallScreen = CGRect(x: 0, y: 0, width: 500, height: 400)
+        let scaled = OverlayPanelGeometry.viewportScale(fullPanelSide: 700, screenFrame: smallScreen, margin: 20)
+        #expect(isApproximately(scaled, 360.0 / 700.0))
+
+        // AppKit y-up (above center) converts to ring y-down (negative height = 12 o'clock)
+        let bounds = CGRect(x: 0, y: 0, width: 500, height: 500)
+        let twelveOClock = OverlayPanelGeometry.ringOffsetFromAppKitPoint(CGPoint(x: 250, y: 390), viewBounds: bounds)
+        #expect(isApproximately(twelveOClock.width, 0))
+        #expect(isApproximately(twelveOClock.height, -140))
+
+        let screenTop = OverlayPanelGeometry.ringOffsetFromScreenPoint(
+            CGPoint(x: midFrame.midX + 30, y: midFrame.midY + 120),
+            panelFrame: midFrame
+        )
+        #expect(isApproximately(screenTop.width, 30))
+        #expect(isApproximately(screenTop.height, -120))
+    }
+}
+
+@Suite("Phase 3 Overlay Interaction & Keyboard Navigation")
+@MainActor
+struct OverlayInteractionTests {
+    @Test("Keyboard navigation cycles slots, jumps by shortcut letter with duplicate cycling, and launches via 1–9 or Enter")
+    func keyboardNavigationAndDirectLaunch() {
+        let slots = [
+            LaunchSlot(displayName: "Safari", target: .url(urlString: "https://apple.com")),
+            LaunchSlot(displayName: "Mail", target: .url(urlString: "https://mail.example.com")),
+            LaunchSlot(displayName: "System Settings", target: .url(urlString: "https://settings.example.com")),
+            LaunchSlot(displayName: "备忘录", target: .url(urlString: "https://notes.example.com"))
+        ]
+        let performer = MockHapticPerformer()
+        let model = RadialRingViewModel(
+            slots: slots,
+            preferences: AppPreferences(),
+            haptics: HapticService(performer: performer)
+        )
+
+        var launched: [UUID] = []
+        var cancelCount = 0
+        model.onLaunchRequested = { launched.append($0.id) }
+        model.onCancelRequested = { cancelCount += 1 }
+        model.expand(mode: .shortcutPinned)
+
+        // Step forward wraps 0 -> 1, step backward from 0 wraps to last
+        #expect(model.handleKeyboardCommand(.stepSelection(delta: 1)))
+        #expect(model.interaction.hoveredSlotID == slots[0].id)
+        #expect(model.handleKeyboardCommand(.stepSelection(delta: -1)))
+        #expect(model.interaction.hoveredSlotID == slots[3].id)
+
+        // Letter "S" cycles between Safari (index 0) and System Settings (index 2)
+        #expect(model.handleKeyboardCommand(.selectLetter("s")))
+        #expect(model.interaction.hoveredSlotID == slots[0].id)
+        #expect(model.handleKeyboardCommand(.selectLetter("S")))
+        #expect(model.interaction.hoveredSlotID == slots[2].id)
+        #expect(model.handleKeyboardCommand(.selectLetter("S")))
+        #expect(model.interaction.hoveredSlotID == slots[0].id)
+
+        // Pinyin initial "B" matches 备忘录
+        #expect(model.handleKeyboardCommand(.selectLetter("B")))
+        #expect(model.interaction.hoveredSlotID == slots[3].id)
+
+        // Enter launches the selected slot
+        #expect(model.handleKeyboardCommand(.confirmSelection))
+        #expect(launched == [slots[3].id])
+
+        // Digit 2 launches slot 2 directly; out-of-range digit 9 is ignored
+        #expect(model.handleKeyboardCommand(.activateNumber(2)))
+        #expect(launched == [slots[3].id, slots[1].id])
+        #expect(!model.handleKeyboardCommand(.activateNumber(9)))
+
+        // Esc cancels
+        #expect(model.handleKeyboardCommand(.cancel))
+        #expect(cancelCount == 1)
+    }
+
+    @Test("Hold release launches hovered slot, safely cancels in blank center, and overlay handles quit & AirDrop")
+    func overlayControllerEndToEndFlows() async throws {
+        let tempRoot = try makeTemporaryDirectory(prefix: "OrbitHubOverlay")
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let storageDir = tempRoot.appendingPathComponent("Storage", isDirectory: true)
+        let appURL = try createMockAppBundle(
+            in: tempRoot,
+            bundleName: "MockBrowser",
+            bundleIdentifier: "org.orbithub.mock.browser"
+        )
+        let droppedFile = tempRoot.appendingPathComponent("Brief.pdf")
+        try Data("brief".utf8).write(to: droppedFile)
+
+        let store = SlotStore(
+            storageDirectoryURL: storageDir,
+            applicationSearchDirectories: [],
+            fallbackApplicationURL: appURL
+        )
+        try store.updatePreferences(AppPreferences(animationSpeedMultiplier: 2.0))
+        try store.addSlot(LaunchSlot(displayName: "GitHub", target: .url(urlString: "https://github.com")))
+
+        let workspace = MockLaunchWorkspace()
+        workspace.resolvableAppsByPath[appURL.path] = appURL
+        let runningBrowser = MockRunningApp(
+            pid: 909,
+            bundleIdentifier: "org.orbithub.mock.browser",
+            bundleURL: appURL
+        )
+        workspace.mockRunningApps = [runningBrowser]
+        workspace.visibleWindowPIDs = [909]
+        let executor = LaunchExecutor(workspace: workspace, observeWorkspaceNotifications: false)
+
+        let airDropPerformer = MockAirDropPerformer()
+        let airDropService = AirDropService(performer: airDropPerformer)
+
+        let controller = OverlayPanelController(
+            slotStore: store,
+            launchExecutor: executor,
+            airDropService: airDropService,
+            haptics: HapticService(performer: MockHapticPerformer())
+        )
+
+        var visibilityHistory: [(Bool, InvocationMode?)] = []
+        controller.onVisibilityChanged = { isOpen, mode in
+            visibilityHistory.append((isOpen, mode))
+        }
+
+        // 1. Hold-summon -> cursor inside < 60pt center safe-cancel zone -> release does NOT launch
+        controller.present(mode: .holdModifier)
+        controller.viewModel.updatePointer(offsetFromCenter: CGSize(width: 12, height: 15))
+        #expect(controller.viewModel.resolveHoldModifierRelease() == nil)
+        controller.handleHoldModifierReleased()
+        #expect(await waitUntil(timeout: 3) { controller.viewModel.interaction.phase == .hidden })
+        #expect(workspace.openedCustomURLs.isEmpty)
+        #expect(runningBrowser.activateCallCount == 0)
+
+        // 2. Hold-summon -> glide to slot 2 (GitHub) -> release launches URL and dismisses
+        controller.present(mode: .holdModifier)
+        controller.viewModel.updatePointer(offsetFromCenter: controller.viewModel.layout.cardCenterOffset(forSlot: 1))
+        #expect(controller.viewModel.resolveHoldModifierRelease()?.displayName == "GitHub")
+        controller.handleHoldModifierReleased()
+        #expect(await waitUntil(timeout: 3) { workspace.openedCustomURLs.count == 1 })
+        #expect(workspace.openedCustomURLs.first?.absoluteString == "https://github.com")
+        #expect(await waitUntil(timeout: 3) { controller.viewModel.interaction.phase == .hidden })
+
+        // 3. Pinned mode -> drag running app card into center vortex -> terminates app & keeps ring open while dissolving
+        controller.present(mode: .shortcutPinned)
+        let appSlot = store.slots[0]
+        #expect(executor.isRunning(appSlot))
+        let toCenter = controller.viewModel.layout.cardBoxCenterDistance
+        controller.viewModel.updateCardDrag(slotID: appSlot.id, translation: CGSize(width: 0, height: toCenter - 15))
+        controller.viewModel.endCardDrag(slotID: appSlot.id)
+        #expect(await waitUntil(timeout: 3) { !executor.isRunning(appSlot) })
+        #expect(runningBrowser.terminateCallCount == 1)
+        #expect(controller.viewModel.cardsAreExtended)
+        #expect(await waitUntil(timeout: 3) { controller.viewModel.hiddenSlotID == nil })
+
+        // 4. External Finder file drop inside < 80pt triggers AirDrop and dismisses overlay
+        controller.viewModel.updateExternalFileDrag(offsetFromCenter: CGSize(width: 10, height: 10))
+        controller.viewModel.deliverDroppedFiles([droppedFile])
+        #expect(airDropPerformer.sharedBatches.count == 1)
+        #expect(airDropPerformer.sharedBatches[0] == [droppedFile.standardizedFileURL])
+        #expect(await waitUntil(timeout: 3) { controller.viewModel.interaction.phase == .hidden })
+
+        // Verify visibility callbacks paired cleanly
+        #expect(visibilityHistory.first?.0 == true)
+        #expect(visibilityHistory.last?.0 == false)
+    }
+
+    @Test("Stage 3 bilingual strings exist in English and Simplified Chinese")
+    func stage3BilingualStrings() {
+        let keys = [
+            "menu.open_ring",
+            "menu.open_ring_format",
+            "menu.trigger_active",
+            "menu.accessibility_needed",
+            "menu.grant_accessibility"
+        ]
+        for key in keys {
+            let en = L10n.tr(key, localeIdentifier: "en")
+            let zh = L10n.tr(key, localeIdentifier: "zh-Hans")
+            #expect(en != key && !en.isEmpty)
+            #expect(zh != key && !zh.isEmpty)
+        }
+    }
+}
