@@ -15,6 +15,8 @@ struct RadialRingView: View {
     var enablesSwiftUIFileDrop: Bool = true
 
     var body: some View {
+        let localization = AppLocalization.shared
+        let _ = localization.revision
         let layout = viewModel.layout
         let side = layout.panelSide
         let center = CGPoint(x: side / 2, y: side / 2)
@@ -68,6 +70,7 @@ struct RadialRingView: View {
         ))
         .animation(viewModel.timing.selectionAnimation, value: viewModel.interaction.hoveredSlotID)
         .animation(viewModel.timing.selectionAnimation, value: viewModel.centerCaption)
+        .environment(\.locale, localization.resolved.locale)
     }
 
     /// The AirDrop core disc occupies the center, so its caption sits just below it.

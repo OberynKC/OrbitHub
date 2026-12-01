@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ServiceManagement
 import SwiftUI
 import Testing
 @testable import OrbitHub
@@ -1415,5 +1416,452 @@ struct OverlayInteractionTests {
             #expect(en != key && !en.isEmpty)
             #expect(zh != key && !zh.isEmpty)
         }
+    }
+}
+
+// MARK: - Phase 4 Test Suites
+
+@MainActor
+private final class MockLoginItemController: LoginItemControlling {
+    var currentStatus: LaunchAtLoginStatus
+    var registrationError: Error?
+    private(set) var registerCallCount = 0
+    private(set) var unregisterCallCount = 0
+
+    init(status: LaunchAtLoginStatus) {
+        self.currentStatus = status
+    }
+
+    func register() throws {
+        registerCallCount += 1
+        if let registrationError {
+            throw registrationError
+        }
+        currentStatus = .enabled
+    }
+
+    func unregister() throws {
+        unregisterCallCount += 1
+        currentStatus = .disabled
+    }
+
+    func openSystemLoginItemsSettings() {}
+}
+
+private struct MockLoginItemError: LocalizedError {
+    var errorDescription: String? { "denied" }
+}
+
+@Suite("Phase 4 Input Rules: URL Normalization & Shortcut Recording")
+struct SettingsInputRuleTests {
+    @Test("URL input keeps explicit schemes, prefixes bare web addresses, and rejects unusable text")
+    func urlNormalization() {
+        #expect(URLInputNormalizer.normalize("https://github.com") == "https://github.com")
+        #expect(URLInputNormalizer.normalize("  github.com/orbithub  ") == "https://github.com/orbithub")
+        #expect(URLInputNormalizer.normalize("localhost:8080/docs") == "https://localhost:8080/docs")
+        #expect(URLInputNormalizer.normalize("obsidian://open?vault=Work") == "obsidian://open?vault=Work")
+        #expect(URLInputNormalizer.normalize("mailto:team@example.com") == "mailto:team@example.com")
+
+        #expect(URLInputNormalizer.normalize("") == nil)
+        #expect(URLInputNormalizer.normalize("https://") == nil)
+        #expect(URLInputNormalizer.normalize("hello world") == nil)
+        #expect(URLInputNormalizer.normalize("justtext") == nil)
+    }
+
+    @Test("Recorder accepts modifier combos and F-keys, cancels on Esc, clears on Delete, and refuses system shortcuts")
+    func shortcutRecordingRules() {
+        #expect(ShortcutRecordingValidator.evaluate(keyCode: 53, modifiers: []) == .cancelled)
+        #expect(ShortcutRecordingValidator.evaluate(keyCode: 51, modifiers: []) == .cleared)
+        #expect(ShortcutRecordingValidator.evaluate(keyCode: 117, modifiers: []) == .cleared)
+
+        #expect(ShortcutRecordingValidator.evaluate(keyCode: 49, modifiers: [.option]) == .accepted(.defaultOptionSpace))
+        #expect(ShortcutRecordingValidator.evaluate(keyCode: 40, modifiers: [.control, .option])
+            == .accepted(KeyShortcut(keyCode: 40, modifiers: [.control, .option])))
+        #expect(ShortcutRecordingValidator.evaluate(keyCode: 96, modifiers: [])
+            == .accepted(KeyShortcut(keyCode: 96, modifiers: [])))
+
+        #expect(ShortcutRecordingValidator.evaluate(keyCode: 0, modifiers: []) == .rejected(.requiresModifier))
+        #expect(ShortcutRecordingValidator.evaluate(keyCode: 0, modifiers: [.shift]) == .rejected(.requiresModifier))
+        #expect(ShortcutRecordingValidator.evaluate(keyCode: 49, modifiers: [.command]) == .rejected(.reservedBySystem))
+        #expect(ShortcutRecordingValidator.evaluate(keyCode: 12, modifiers: [.command]) == .rejected(.reservedBySystem))
+        #expect(ShortcutRecordingValidator.evaluate(keyCode: 21, modifiers: [.command, .shift]) == .rejected(.reservedBySystem))
+
+        #expect(KeyShortcut(keyCode: 40, modifiers: [.control, .option]).displayString == "⌃⌥K")
+        #expect(KeyShortcut.keyLabel(for: 96) == "F5")
+        #expect(KeyShortcut.keyLabel(for: 24) == "=")
+        #expect(KeyShortcut.keyLabel(for: 200) == "Key(200)")
+    }
+}
+
+@Suite("Phase 4 Slot Editor, Composer & Settings Services")
+@MainActor
+struct SlotEditorTests {
+    private func makeEditor(
+        in root: URL,
+        fallbackApp: URL
+    ) -> (SlotStore, SlotEditorViewModel) {
+        let store = SlotStore(
+            storageDirectoryURL: root.appendingPathComponent("Storage", isDirectory: true),
+            applicationSearchDirectories: [],
+            fallbackApplicationURL: fallbackApp
+        )
+        let editor = SlotEditorViewModel(
+            store: store,
+            iconResolver: IconResolver(),
+            haptics: HapticService(performer: MockHapticPerformer())
+        )
+        return (store, editor)
+    }
+
+    @Test("Slot drafts round-trip existing slots and validate URL, symbol, and image input")
+    func slotDraftValidation() throws {
+        let existing = LaunchSlot(
+            displayName: "Docs",
+            target: .application(path: "/Applications/Docs.app", bundleIdentifier: "org.example.docs"),
+            customShortcutLetter: "d",
+            iconOverride: .sfSymbol(name: "doc.text")
+        )
+        let roundTrip = SlotDraft(slot: existing)
+        #expect(roundTrip.kind == .application)
+        #expect(roundTrip.customLetter == "D")
+        #expect(roundTrip.iconMode == .sfSymbol)
+        #expect(try roundTrip.makeSlot() == existing)
+
+        var draft = SlotDraft.newCustomURL()
+        #expect(draft.isNew)
+        #expect(draft.validationIssue == .missingURL)
+        draft.urlString = "not a url"
+        #expect(draft.validationIssue == .invalidURL)
+        draft.urlString = "www.github.com"
+        #expect(draft.validationIssue == nil)
+        let urlSlot = try draft.makeSlot()
+        #expect(urlSlot.target == .url(urlString: "https://www.github.com"))
+        #expect(urlSlot.displayName == "github.com")
+        #expect(urlSlot.effectiveShortcutLetter == "G")
+
+        draft.customLetter = "x"
+        draft.displayName = "  Code Hosting  "
+        let customized = try draft.makeSlot()
+        #expect(customized.displayName == "Code Hosting")
+        #expect(customized.effectiveShortcutLetter == "X")
+
+        draft.iconMode = .sfSymbol
+        draft.symbolName = "definitely.not.a.symbol"
+        #expect(draft.validationIssue == .invalidSymbolName)
+        draft.symbolName = "star"
+        #expect(draft.validationIssue == nil)
+        draft.iconMode = .customImage
+        #expect(draft.validationIssue == .missingCustomImage)
+        #expect(throws: SlotDraftIssue.missingCustomImage) {
+            try draft.makeSlot()
+        }
+    }
+
+    @Test("Finder items are classified, inserted at the drop index, deduplicated, and capped at 12 slots")
+    func addSlotsFromFinderItems() throws {
+        let root = try makeTemporaryDirectory(prefix: "OrbitHubComposer")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let appURL = try createMockAppBundle(in: root, bundleName: "Ledger", bundleIdentifier: "org.orbithub.mock.ledger")
+        let folderURL = root.appendingPathComponent("Case Files", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        let fileURL = root.appendingPathComponent("Brief.txt")
+        try Data("brief".utf8).write(to: fileURL)
+        let missingURL = root.appendingPathComponent("Missing.pdf")
+
+        let (store, editor) = makeEditor(in: root, fallbackApp: appURL)
+        #expect(store.slots.count == 1)
+
+        var changeCount = 0
+        editor.onConfigurationChanged = { changeCount += 1 }
+
+        let report = editor.addSlots(fromFileURLs: [appURL, folderURL, fileURL, missingURL, folderURL], at: 0)
+        #expect(report.addedSlotIDs.count == 2)
+        #expect(report.skippedDuplicates == 2)
+        #expect(report.skippedUnavailable == 1)
+        #expect(report.summary != nil)
+        #expect(changeCount == 1)
+
+        #expect(store.slots.count == 3)
+        #expect(store.slots[0].target == .fileSystem(path: folderURL.standardizedFileURL.path, isDirectory: true))
+        #expect(store.slots[1].target == .fileSystem(path: fileURL.standardizedFileURL.path, isDirectory: false))
+        #expect(store.slots[2].target.kind == .application)
+        #expect(editor.selectedSlotID == store.slots[1].id)
+
+        // Fill up to the 12-slot limit; extra items are reported as over capacity.
+        var extraFiles: [URL] = []
+        for number in 1...11 {
+            let extra = root.appendingPathComponent("Exhibit-\(number).txt")
+            try Data("\(number)".utf8).write(to: extra)
+            extraFiles.append(extra)
+        }
+        let fillReport = editor.addSlots(fromFileURLs: extraFiles)
+        #expect(fillReport.addedSlotIDs.count == 9)
+        #expect(fillReport.skippedOverCapacity == 2)
+        #expect(store.slots.count == LaunchSlot.maxSlotCount)
+        #expect(!editor.canAddSlot)
+
+        editor.beginNewURLSlot()
+        #expect(editor.editingDraft == nil)
+        #expect(editor.alertMessage != nil)
+    }
+
+    @Test("Editor saves new and edited slots, copies custom icons, replaces targets, reorders, and guards removal")
+    func editorCommitFlows() throws {
+        let root = try makeTemporaryDirectory(prefix: "OrbitHubEditor")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let appURL = try createMockAppBundle(in: root, bundleName: "Ledger", bundleIdentifier: "org.orbithub.mock.ledger")
+        let otherAppURL = try createMockAppBundle(in: root, bundleName: "Atlas", bundleIdentifier: "org.orbithub.mock.atlas")
+        let (store, editor) = makeEditor(in: root, fallbackApp: appURL)
+
+        var changeCount = 0
+        editor.onConfigurationChanged = { changeCount += 1 }
+
+        // Removing the only slot is refused.
+        editor.removeSlot(id: store.slots[0].id)
+        #expect(store.slots.count == 1)
+        #expect(editor.alertMessage == SlotStoreError.emptySlotsNotAllowed.errorDescription)
+        editor.alertMessage = nil
+
+        // New URL slot.
+        editor.beginNewURLSlot()
+        editor.editingDraft?.urlString = "github.com/orbithub"
+        #expect(editor.commitEditing())
+        // SlotEditorSheet clears the draft after its dismissal animation completes.
+        editor.cancelEditing()
+        #expect(editor.editingDraft == nil)
+        #expect(store.slots.count == 2)
+        #expect(store.slots[1].target == .url(urlString: "https://github.com/orbithub"))
+        #expect(editor.selectedSlotID == store.slots[1].id)
+
+        // Edit with a custom image: the picture is copied into the support folder.
+        let imageURL = root.appendingPathComponent("logo.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: imageURL)
+        editor.beginEditing(slotID: store.slots[1].id)
+        editor.editingDraft?.displayName = "Repository"
+        editor.editingDraft?.iconMode = .customImage
+        editor.editingDraft?.customImagePath = imageURL.path
+        #expect(editor.commitEditing())
+        #expect(store.slots[1].displayName == "Repository")
+        guard case .customImage(let storedPath) = store.slots[1].iconOverride else {
+            Issue.record("expected a custom image icon")
+            return
+        }
+        #expect(storedPath.hasPrefix(editor.iconStorageDirectoryURL.standardizedFileURL.path + "/"))
+        #expect(FileManager.default.fileExists(atPath: storedPath))
+
+        // Change target: name follows the new app, custom letter and icon reset.
+        var lettered = store.slots[0]
+        lettered.customShortcutLetter = "Q"
+        try store.updateSlot(lettered)
+        #expect(editor.replaceTarget(ofSlotID: lettered.id, withFileURL: otherAppURL))
+        #expect(store.slots[0].displayName == "Atlas")
+        #expect(store.slots[0].customShortcutLetter == nil)
+        #expect(store.slots[0].iconOverride == .automatic)
+        #expect(!editor.replaceTarget(ofSlotID: lettered.id, withFileURL: root.appendingPathComponent("Missing.app")))
+        editor.alertMessage = nil
+
+        // Reorder and remove; the selection moves to the neighbouring slot.
+        let urlSlotID = store.slots[1].id
+        editor.moveSlot(id: urlSlotID, by: -1)
+        #expect(store.slots[0].id == urlSlotID)
+        editor.selectedSlotID = urlSlotID
+        editor.removeSlot(id: urlSlotID)
+        #expect(store.slots.count == 1)
+        #expect(editor.selectedSlotID == store.slots[0].id)
+
+        // Preference writes persist and notify the runtime only when the value changes.
+        let before = changeCount
+        editor.setPreference(\.cardSize, to: .large)
+        editor.setPreference(\.cardSize, to: .large)
+        #expect(store.preferences.cardSize == .large)
+        #expect(changeCount == before + 1)
+        #expect(editor.previewModel.preferences.cardSize == .large)
+    }
+
+    @Test("Preview ring mirrors list selection, ignores drags, and the live ring pins on right-click")
+    func previewAndContextMenuBehaviour() async throws {
+        let slots = (0..<4).map { index in
+            LaunchSlot(displayName: "Slot \(index)", target: .url(urlString: "https://example.com/\(index)"))
+        }
+        let preview = RadialRingViewModel(
+            slots: slots,
+            preferences: AppPreferences(animationSpeedMultiplier: 2.0),
+            haptics: HapticService(performer: MockHapticPerformer())
+        )
+        preview.allowsCardDragging = false
+        preview.expand(mode: .shortcutPinned)
+
+        preview.restingHighlightSlotID = slots[2].id
+        preview.highlightSlot(slots[2].id)
+        #expect(preview.interaction.hoveredSlotID == slots[2].id)
+        preview.updatePointer(offsetFromCenter: preview.layout.cardCenterOffset(forSlot: 0))
+        #expect(preview.interaction.hoveredSlotID == slots[0].id)
+        preview.pointerExited()
+        #expect(preview.interaction.hoveredSlotID == slots[2].id)
+
+        preview.updateCardDrag(slotID: slots[1].id, translation: CGSize(width: 30, height: 0))
+        #expect(preview.interaction.activeCardDrag == nil)
+
+        #expect(preview.slot(atOffset: preview.layout.cardCenterOffset(forSlot: 3))?.id == slots[3].id)
+        #expect(preview.slot(atOffset: CGSize(width: 10, height: 10)) == nil)
+
+        // A hold-modifier session becomes pinned so releasing the key no longer launches anything.
+        let live = RadialRingViewModel(
+            slots: slots,
+            preferences: AppPreferences(animationSpeedMultiplier: 2.0),
+            haptics: HapticService(performer: MockHapticPerformer())
+        )
+        live.expand(mode: .holdModifier)
+        live.updatePointer(offsetFromCenter: live.layout.cardCenterOffset(forSlot: 1))
+        #expect(live.resolveHoldModifierRelease()?.id == slots[1].id)
+        #expect(live.pinToShortcutMode())
+        #expect(live.invocationMode == .shortcutPinned)
+        #expect(live.resolveHoldModifierRelease() == nil)
+        #expect(!live.pinToShortcutMode())
+
+        // Right-click menu: four actions, Remove disabled for the last slot, items call back with their action.
+        _ = NSApplication.shared
+        var chosen: [SlotContextAction] = []
+        let menu = SectorCardContextMenu(slot: slots[0], canRemove: false) { chosen.append($0) }
+        let actionItems = menu.menu.items.filter { $0.representedObject is String }
+        #expect(actionItems.count == SlotContextAction.allCases.count)
+        #expect(actionItems.first { ($0.representedObject as? String) == SlotContextAction.remove.rawValue }?.isEnabled == false)
+        if let editIndex = menu.menu.items.firstIndex(where: { ($0.representedObject as? String) == SlotContextAction.edit.rawValue }) {
+            menu.menu.performActionForItem(at: editIndex)
+        }
+        #expect(chosen == [.edit])
+    }
+
+    @Test("Launch-at-login service registers, reports approval states, and surfaces failures")
+    func launchAtLoginService() {
+        // A fresh app bundle reports .notFound before it registers, so the switch must stay usable.
+        #expect(SystemLoginItemController.status(for: .notFound) == .disabled)
+        #expect(SystemLoginItemController.status(for: .notRegistered) == .disabled)
+        #expect(SystemLoginItemController.status(for: .enabled) == .enabled)
+        #expect(SystemLoginItemController.status(for: .requiresApproval) == .requiresApproval)
+
+        let unavailable = MockLoginItemController(status: .unavailable)
+        let unavailableService = LaunchAtLoginService(controller: unavailable)
+        unavailableService.setEnabled(true)
+        #expect(unavailable.registerCallCount == 0)
+        #expect(!unavailableService.isAvailable)
+
+        let controller = MockLoginItemController(status: .disabled)
+        let service = LaunchAtLoginService(controller: controller)
+        #expect(!service.isEnabled)
+        service.setEnabled(true)
+        #expect(controller.registerCallCount == 1)
+        #expect(service.status == .enabled)
+        service.setEnabled(true)
+        #expect(controller.registerCallCount == 1)
+        service.setEnabled(false)
+        #expect(controller.unregisterCallCount == 1)
+        #expect(service.status == .disabled)
+
+        controller.currentStatus = .requiresApproval
+        service.refresh()
+        #expect(service.isEnabled)
+
+        controller.currentStatus = .disabled
+        controller.registrationError = MockLoginItemError()
+        service.setEnabled(true)
+        #expect(service.lastErrorMessage?.contains("denied") == true)
+        #expect(service.status == .disabled)
+    }
+
+    @Test("Stage 4 bilingual strings exist in English and Simplified Chinese")
+    func stage4BilingualStrings() {
+        let keys = [
+            "settings.title",
+            "settings.tab.slots",
+            "composer.preview.accessibility_label",
+            "editor.issue.invalid_url",
+            "ring.menu.edit",
+            "ring.menu.replace_target",
+            "ring.menu.remove",
+            "ring.menu.open_settings",
+            "recorder.rejected.reserved",
+            "permission.missing.detail",
+            "general.launch_at_login",
+            "general.section.language",
+            "general.language",
+            "general.language.system_format",
+            "general.language.footer",
+            "backup.export_panel.message",
+            "backup.import_panel.message",
+            "onboarding.welcome.title",
+            "onboarding.finish"
+        ]
+        for key in keys {
+            let en = L10n.tr(key, localeIdentifier: "en")
+            let zh = L10n.tr(key, localeIdentifier: "zh-Hans")
+            #expect(en != key && !en.isEmpty)
+            #expect(zh != key && !zh.isEmpty)
+            #expect(en != zh)
+        }
+        #expect(L10n.tr("ring.menu.remove", localeIdentifier: "zh-Hans") == "移除此槽位")
+    }
+
+    @Test("AppLanguage resolves Simplified Chinese only for zh-Hans system locales and English otherwise")
+    func appLanguageResolutionAndPersistence() throws {
+        // Simplified Chinese system languages -> zh-Hans
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["zh-Hans-CN"]) == .simplifiedChinese)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["zh-Hans"]) == .simplifiedChinese)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["zh-Hans-US", "en-US"]) == .simplifiedChinese)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["zh_CN"]) == .simplifiedChinese)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["zh-SG"]) == .simplifiedChinese)
+
+        // Any other primary system language (including Traditional Chinese, English, Japanese, empty) -> English
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["zh-Hant-TW"]) == .english)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["zh-Hant-HK"]) == .english)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["en-US", "zh-Hans-CN"]) == .english)
+        #expect(AppLanguage.system.resolved(preferredLanguages: ["ja-JP"]) == .english)
+        #expect(AppLanguage.system.resolved(preferredLanguages: []) == .english)
+
+        // Explicit user overrides always win over system preferences
+        #expect(AppLanguage.simplifiedChinese.resolved(preferredLanguages: ["en-US"]) == .simplifiedChinese)
+        #expect(AppLanguage.english.resolved(preferredLanguages: ["zh-Hans-CN"]) == .english)
+
+        // AppPreferences encodes/decodes appLanguage and defaults older JSON to `.system`
+        let legacyDecoded = try JSONDecoder().decode(AppPreferences.self, from: Data("{}".utf8))
+        #expect(legacyDecoded.appLanguage == .system)
+
+        let explicit = AppPreferences(appLanguage: .english)
+        let encoded = try JSONEncoder().encode(explicit)
+        let roundTrip = try JSONDecoder().decode(AppPreferences.self, from: encoded)
+        #expect(roundTrip.appLanguage == .english)
+
+        // Isolated UserDefaults sync for AppleLanguages
+        let suiteName = "org.orbithub.tests.language.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        AppLocalization.syncAppleLanguagesDefault(for: .simplifiedChinese, userDefaults: defaults)
+        #expect(defaults.persistentDomain(forName: suiteName)?["AppleLanguages"] as? [String] == ["zh-Hans"])
+
+        AppLocalization.syncAppleLanguagesDefault(for: .english, userDefaults: defaults)
+        #expect(defaults.persistentDomain(forName: suiteName)?["AppleLanguages"] as? [String] == ["en"])
+
+        AppLocalization.syncAppleLanguagesDefault(for: .system, userDefaults: defaults)
+        #expect(defaults.persistentDomain(forName: suiteName)?["AppleLanguages"] == nil)
+    }
+
+    @Test("Live language switching updates L10n lookup and increments localization revision")
+    func liveLanguageSwitching() {
+        let original = L10n.currentLanguage
+        let localization = AppLocalization.shared
+        defer { localization.apply(original) }
+
+        localization.apply(.english)
+        let revisionAfterEnglish = localization.revision
+        #expect(L10n.tr("settings.title") == "OrbitHub Settings")
+        #expect(localization.resolved == .english)
+
+        localization.apply(.simplifiedChinese)
+        #expect(localization.revision == revisionAfterEnglish + 1)
+        #expect(L10n.tr("settings.title") == "OrbitHub 设置")
+        #expect(localization.resolved == .simplifiedChinese)
     }
 }

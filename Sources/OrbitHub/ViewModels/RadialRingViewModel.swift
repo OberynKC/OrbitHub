@@ -93,6 +93,11 @@ public final class RadialRingViewModel {
     /// Extra geometry scale for hosts smaller than the full panel (e.g. a small preview window).
     /// Folded into the layout instead of a view scale so Liquid Glass stays aligned with the cards.
     public private(set) var viewportScale: CGFloat = 1
+    /// `false` turns card drags off (used by the Settings preview, where nothing may be quit).
+    @ObservationIgnored public var allowsCardDragging: Bool = true
+    /// Slot highlighted whenever the pointer is not over a card (used by the Settings preview to mirror the
+    /// slot selected in the list). The live overlay leaves it `nil`.
+    @ObservationIgnored public var restingHighlightSlotID: UUID?
 
     /// Called when a card is clicked (or otherwise activated) while the ring accepts input.
     @ObservationIgnored public var onLaunchRequested: ((LaunchSlot) -> Void)?
@@ -326,6 +331,44 @@ public final class RadialRingViewModel {
             distanceFromCenter: .infinity,
             outerCancelRadius: layout.outerHoverRadius
         )
+        if restingHighlightSlotID != nil {
+            highlightSlot(restingHighlightSlotID)
+        }
+    }
+
+    /// Highlights a slot without pointer input (Settings list selection, right-click target).
+    /// Unknown IDs clear the highlight; ignored while the ring is collapsed.
+    public func highlightSlot(_ slotID: UUID?) {
+        guard cardsAreExtended else { return }
+        let validID = slotID.flatMap { id in slots.contains { $0.id == id } ? id : nil }
+        interaction.selectSlotByKeyboard(validID)
+    }
+
+    /// Slot whose card lies under `offset` (between the `< 60pt` center zone and the outer ring), if any.
+    public func slot(atOffset offset: CGSize) -> LaunchSlot? {
+        guard !isBlankArea(offsetFromCenter: offset),
+              let index = layout.slotIndex(atOffset: offset),
+              slots.indices.contains(index) else {
+            return nil
+        }
+        return slots[index]
+    }
+
+    /// Converts a hold-modifier session into a pinned session, so releasing the modifier no longer launches
+    /// or closes anything (used while the right-click menu is open).
+    /// - Returns: `true` when the mode actually changed.
+    @discardableResult
+    public func pinToShortcutMode() -> Bool {
+        switch interaction.phase {
+        case .expanding(.holdModifier):
+            interaction.phase = .expanding(.shortcutPinned)
+            return true
+        case .open(.holdModifier):
+            interaction.phase = .open(.shortcutPinned)
+            return true
+        case .hidden, .collapsing, .expanding(.shortcutPinned), .open(.shortcutPinned):
+            return false
+        }
     }
 
     public func activate(slotID: UUID) {
@@ -449,6 +492,7 @@ public final class RadialRingViewModel {
 
     public func updateCardDrag(slotID: UUID, translation: CGSize) {
         guard acceptsPointerInput,
+              allowsCardDragging,
               hiddenSlotID != slotID,
               let index = slots.firstIndex(where: { $0.id == slotID }) else { return }
 

@@ -235,3 +235,66 @@ struct CriticalShake: ViewModifier {
         }
     }
 }
+
+// MARK: - Right-Click Menu
+
+/// Actions offered when right-clicking a sector card in the live ring (`DESIGN.md` §2.5).
+public enum SlotContextAction: String, CaseIterable, Sendable {
+    case edit
+    case replaceTarget
+    case remove
+    case openSettings
+
+    public var localizedTitle: String {
+        switch self {
+        case .edit:
+            return L10n.tr("ring.menu.edit")
+        case .replaceTarget:
+            return L10n.tr("ring.menu.replace_target")
+        case .remove:
+            return L10n.tr("ring.menu.remove")
+        case .openSettings:
+            return L10n.tr("ring.menu.open_settings")
+        }
+    }
+}
+
+/// Right-click menu for one sector card. The ring controller pops it up and keeps this object alive while the
+/// menu is open, because `NSMenuItem` holds its target weakly.
+@MainActor
+final class SectorCardContextMenu: NSObject {
+    let menu: NSMenu
+    private let handler: (SlotContextAction) -> Void
+
+    init(slot: LaunchSlot, canRemove: Bool, handler: @escaping (SlotContextAction) -> Void) {
+        self.menu = NSMenu(title: slot.displayName)
+        self.handler = handler
+        super.init()
+
+        menu.autoenablesItems = false
+
+        let header = NSMenuItem(title: slot.displayName, action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        menu.addItem(.separator())
+
+        for action in SlotContextAction.allCases {
+            if action == .openSettings {
+                menu.addItem(.separator())
+            }
+            let item = NSMenuItem(title: action.localizedTitle, action: #selector(performAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = action.rawValue
+            item.isEnabled = action != .remove || canRemove
+            menu.addItem(item)
+        }
+    }
+
+    @objc private func performAction(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String,
+              let action = SlotContextAction(rawValue: rawValue) else {
+            return
+        }
+        handler(action)
+    }
+}

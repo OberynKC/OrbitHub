@@ -1,9 +1,78 @@
 import CoreGraphics
 import Foundation
+import Observation
+import os
 
-/// Centralized localization lookup supporting both SPM test execution and assembled `.app` bundles.
+/// Concrete UI languages bundled with OrbitHub.
+public enum ResolvedAppLanguage: String, CaseIterable, Equatable, Sendable {
+    case simplifiedChinese = "zh-Hans"
+    case english = "en"
+
+    public var localeIdentifier: String { rawValue }
+    public var locale: Locale { Locale(identifier: rawValue) }
+
+    /// Native display name shown inside the language selector so users can always recognize their language.
+    public var nativeDisplayName: String {
+        switch self {
+        case .simplifiedChinese:
+            return L10n.tr("general.language.zh_hans", localeIdentifier: "zh-Hans")
+        case .english:
+            return L10n.tr("general.language.en", localeIdentifier: "en")
+        }
+    }
+}
+
+/// User-selectable interface language preference.
+///
+/// `.system` resolves to Simplified Chinese only when the macOS primary system language is Simplified Chinese;
+/// every other system language resolves to English.
+public enum AppLanguage: String, Codable, CaseIterable, Equatable, Sendable {
+    case system
+    case simplifiedChinese = "zh-Hans"
+    case english = "en"
+
+    public func resolved(
+        preferredLanguages: [String] = L10n.systemPreferredLanguages()
+    ) -> ResolvedAppLanguage {
+        switch self {
+        case .simplifiedChinese:
+            return .simplifiedChinese
+        case .english:
+            return .english
+        case .system:
+            return Self.resolvedSystemLanguage(from: preferredLanguages)
+        }
+    }
+
+    public static func resolvedSystemLanguage(from preferredLanguages: [String]) -> ResolvedAppLanguage {
+        guard let primary = preferredLanguages.first else {
+            return .english
+        }
+        return isSimplifiedChinese(languageTag: primary) ? .simplifiedChinese : .english
+    }
+
+    /// Returns `true` strictly for Simplified Chinese BCP-47 / Apple language tags (`zh-Hans*`, `zh-CN`, `zh-SG`).
+    public static func isSimplifiedChinese(languageTag: String) -> Bool {
+        let normalized = languageTag
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "_", with: "-")
+            .lowercased()
+        let parts = normalized.split(separator: "-")
+        guard parts.first == "zh" else { return false }
+        if parts.contains("hans") {
+            return true
+        }
+        if parts.contains("hant") {
+            return false
+        }
+        return parts.contains("cn") || parts.contains("sg")
+    }
+}
+
+/// Centralized localization lookup supporting SPM tests, `swift run`, assembled `.app` bundles, and live language switching.
 public enum L10n {
     private static let resourceBundleName = "OrbitHub_OrbitHub.bundle"
+    private static let languageLock = OSAllocatedUnfairLock<AppLanguage>(initialState: .system)
 
     public static var bundle: Bundle {
         if let resourceURL = Bundle.main.resourceURL?.appendingPathComponent(resourceBundleName),
@@ -17,22 +86,104 @@ public enum L10n {
         return Bundle.module
     }
 
+    /// Reads the macOS global preferred languages (unaffected by this app's own `AppleLanguages` override).
+    public static func systemPreferredLanguages() -> [String] {
+        if let globalDomain = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain),
+           let languages = globalDomain["AppleLanguages"] as? [String],
+           !languages.isEmpty {
+            return languages
+        }
+        return Locale.preferredLanguages
+    }
+
+    public static var currentLanguage: AppLanguage {
+        languageLock.withLock { $0 }
+    }
+
+    public static var resolvedLanguage: ResolvedAppLanguage {
+        currentLanguage.resolved()
+    }
+
+    public static func setCurrentLanguage(_ language: AppLanguage) {
+        languageLock.withLock { $0 = language }
+    }
+
     /// Resolves a localized string key from `Localizable.strings`, optionally pinned to a specific locale (`"en"`, `"zh-Hans"`).
     public static func tr(_ key: String, localeIdentifier: String? = nil, _ arguments: CVarArg...) -> String {
-        let targetBundle: Bundle
-        if let localeIdentifier,
-           let lprojPath = bundle.path(forResource: localeIdentifier, ofType: "lproj"),
-           let localizedBundle = Bundle(path: lprojPath) {
-            targetBundle = localizedBundle
-        } else {
-            targetBundle = bundle
-        }
+        let effectiveLocale = localeIdentifier ?? resolvedLanguage.localeIdentifier
+        let targetBundle = localizedBundle(for: effectiveLocale)
 
         let format = targetBundle.localizedString(forKey: key, value: key, table: "Localizable")
         guard !arguments.isEmpty else {
             return format
         }
-        return String(format: format, locale: Locale(identifier: localeIdentifier ?? Locale.current.identifier), arguments: arguments)
+        return String(format: format, locale: Locale(identifier: effectiveLocale), arguments: arguments)
+    }
+
+    private static func localizedBundle(for localeIdentifier: String) -> Bundle {
+        if let lprojPath = bundle.path(forResource: localeIdentifier, ofType: "lproj"),
+           let localized = Bundle(path: lprojPath) {
+            return localized
+        }
+        if let mainLprojPath = Bundle.main.path(forResource: localeIdentifier, ofType: "lproj"),
+           let localized = Bundle(path: mainLprojPath) {
+            return localized
+        }
+        return bundle
+    }
+}
+
+/// Main-actor observable bridge that notifies SwiftUI views and AppKit windows immediately when the language changes.
+@MainActor
+@Observable
+public final class AppLocalization {
+    public static let shared = AppLocalization()
+
+    public private(set) var preference: AppLanguage
+    public private(set) var resolved: ResolvedAppLanguage
+    /// Incremented whenever the active language changes so SwiftUI scenes re-evaluate localized strings immediately.
+    public private(set) var revision: UInt64 = 0
+
+    public init(initialPreference: AppLanguage = L10n.currentLanguage) {
+        self.preference = initialPreference
+        self.resolved = initialPreference.resolved()
+    }
+
+    /// Applies `language` to `L10n` and updates observable state; optionally syncs app-domain `AppleLanguages`.
+    public func apply(
+        _ language: AppLanguage,
+        persistAppleLanguages: Bool = false,
+        userDefaults: UserDefaults = .standard
+    ) {
+        let nextResolved = language.resolved()
+        let changed = preference != language || resolved != nextResolved || L10n.currentLanguage != language
+
+        L10n.setCurrentLanguage(language)
+        preference = language
+        resolved = nextResolved
+
+        if persistAppleLanguages {
+            Self.syncAppleLanguagesDefault(for: language, userDefaults: userDefaults)
+        }
+
+        if changed {
+            revision &+= 1
+        }
+    }
+
+    /// Syncs the app-domain `AppleLanguages` override so native AppKit panels match on subsequent launches.
+    public static func syncAppleLanguagesDefault(
+        for language: AppLanguage,
+        userDefaults: UserDefaults = .standard
+    ) {
+        switch language {
+        case .system:
+            userDefaults.removeObject(forKey: "AppleLanguages")
+        case .simplifiedChinese:
+            userDefaults.set(["zh-Hans"], forKey: "AppleLanguages")
+        case .english:
+            userDefaults.set(["en"], forKey: "AppleLanguages")
+        }
     }
 }
 
@@ -141,56 +292,39 @@ public struct KeyShortcut: Codable, Hashable, Sendable {
         "\(modifiers.symbolPrefix)\(Self.keyLabel(for: keyCode))"
     }
 
-    private static func keyLabel(for keyCode: UInt16) -> String {
-        switch keyCode {
-        case 49: return "Space"
-        case 36: return "↩"
-        case 48: return "⇥"
-        case 51: return "⌫"
-        case 53: return "⎋"
-        case 123: return "←"
-        case 124: return "→"
-        case 125: return "↓"
-        case 126: return "↑"
-        case 0: return "A"
-        case 1: return "S"
-        case 2: return "D"
-        case 3: return "F"
-        case 4: return "H"
-        case 5: return "G"
-        case 6: return "Z"
-        case 7: return "X"
-        case 8: return "C"
-        case 9: return "V"
-        case 11: return "B"
-        case 12: return "Q"
-        case 13: return "W"
-        case 14: return "E"
-        case 15: return "R"
-        case 16: return "Y"
-        case 17: return "T"
-        case 18: return "1"
-        case 19: return "2"
-        case 20: return "3"
-        case 21: return "4"
-        case 22: return "6"
-        case 23: return "5"
-        case 25: return "9"
-        case 26: return "7"
-        case 28: return "8"
-        case 29: return "0"
-        case 31: return "O"
-        case 32: return "U"
-        case 34: return "I"
-        case 35: return "P"
-        case 37: return "L"
-        case 38: return "J"
-        case 40: return "K"
-        case 45: return "N"
-        case 46: return "M"
-        default: return "Key(\(keyCode))"
-        }
+    /// Printable label for a virtual key code (ANSI layout), used in menus and the shortcut recorder.
+    public static func keyLabel(for keyCode: UInt16) -> String {
+        keyLabels[keyCode] ?? "Key(\(keyCode))"
     }
+
+    /// Function keys F1–F20, which may be used as a toggle shortcut without a modifier.
+    public static let functionKeyCodes: Set<UInt16> = [
+        122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90
+    ]
+
+    private static let keyLabels: [UInt16: String] = [
+        // Letters
+        0: "A", 11: "B", 8: "C", 2: "D", 14: "E", 3: "F", 5: "G", 4: "H", 34: "I", 38: "J", 40: "K",
+        37: "L", 46: "M", 45: "N", 31: "O", 35: "P", 12: "Q", 15: "R", 1: "S", 17: "T", 32: "U",
+        9: "V", 13: "W", 7: "X", 16: "Y", 6: "Z",
+        // Digits
+        29: "0", 18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9",
+        // Punctuation
+        10: "§", 24: "=", 27: "-", 30: "]", 33: "[", 39: "'", 41: ";", 42: "\\", 43: ",", 44: "/",
+        47: ".", 50: "`",
+        // Keypad
+        65: "Keypad .", 67: "Keypad *", 69: "Keypad +", 71: "⌧", 75: "Keypad /", 76: "⌤", 78: "Keypad -",
+        81: "Keypad =", 82: "Keypad 0", 83: "Keypad 1", 84: "Keypad 2", 85: "Keypad 3", 86: "Keypad 4",
+        87: "Keypad 5", 88: "Keypad 6", 89: "Keypad 7", 91: "Keypad 8", 92: "Keypad 9",
+        // Control keys
+        49: "Space", 36: "↩", 48: "⇥", 51: "⌫", 53: "⎋", 117: "⌦", 114: "Help",
+        115: "↖", 119: "↘", 116: "⇞", 121: "⇟",
+        123: "←", 124: "→", 125: "↓", 126: "↑",
+        // Function keys
+        122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8",
+        101: "F9", 109: "F10", 103: "F11", 111: "F12", 105: "F13", 107: "F14", 113: "F15",
+        106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20"
+    ]
 }
 
 /// Four sector-card surface material styles defined in DESIGN.md §2.2.3.
@@ -296,6 +430,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     }
     public var enableHapticFeedback: Bool
     public var hasCompletedOnboarding: Bool
+    public var appLanguage: AppLanguage
 
     public init(
         holdModifier: HoldModifierKey = .option,
@@ -308,7 +443,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         showRunningAppIndicator: Bool = true,
         animationSpeedMultiplier: Double = 1.0,
         enableHapticFeedback: Bool = true,
-        hasCompletedOnboarding: Bool = false
+        hasCompletedOnboarding: Bool = false,
+        appLanguage: AppLanguage = .system
     ) {
         self.holdModifier = holdModifier
         self.holdThresholdMilliseconds = Self.clampHoldThreshold(holdThresholdMilliseconds)
@@ -321,6 +457,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.animationSpeedMultiplier = Self.clampAnimationSpeed(animationSpeedMultiplier)
         self.enableHapticFeedback = enableHapticFeedback
         self.hasCompletedOnboarding = hasCompletedOnboarding
+        self.appLanguage = appLanguage
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -335,6 +472,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         case animationSpeedMultiplier
         case enableHapticFeedback
         case hasCompletedOnboarding
+        case appLanguage
     }
 
     public init(from decoder: Decoder) throws {
@@ -350,7 +488,8 @@ public struct AppPreferences: Codable, Equatable, Sendable {
             showRunningAppIndicator: try container.decodeIfPresent(Bool.self, forKey: .showRunningAppIndicator) ?? true,
             animationSpeedMultiplier: try container.decodeIfPresent(Double.self, forKey: .animationSpeedMultiplier) ?? 1.0,
             enableHapticFeedback: try container.decodeIfPresent(Bool.self, forKey: .enableHapticFeedback) ?? true,
-            hasCompletedOnboarding: try container.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
+            hasCompletedOnboarding: try container.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false,
+            appLanguage: try container.decodeIfPresent(AppLanguage.self, forKey: .appLanguage) ?? .system
         )
     }
 

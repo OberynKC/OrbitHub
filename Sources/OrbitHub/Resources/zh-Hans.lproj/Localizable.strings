@@ -16,7 +16,7 @@
 /* 预设目标类型 */
 "target.kind.application" = "应用程序";
 "target.kind.fileSystem" = "本地文件夹 / 文件";
-"target.kind.url" = "自定义 URL";
+"target.kind.url" = "自定义链接";
 
 /* 长按唤起修饰键 */
 "modifier.option" = "Option (⌥)";
@@ -67,4 +67,190 @@
 "preview.speed_format" = "动画速率 %.1fx";
 "preview.replay" = "重新展开";
 "preview.sample_slot_format" = "示例 %d";
-"preview.hint" = "仅供预览：此窗口不会启动或退出任何程序。将运行中应用的卡片拖向圆心可查看引力漩涡，在圆心内松开可查看粒子消散；将 Finder 文件拖到扇环上可查看隔空投送指示器。";
+"preview.hint" = "仅供预览：此窗口不会启动或退出任何程序。将运行中应用的卡片拖向圆心可查看引力漩涡，在圆心内松开可查看粒子消散；将访达文件拖到扇环上可查看隔空投送指示器。";
+
+/* 通用 */
+"common.ok" = "好";
+"common.cancel" = "取消";
+
+/* 设置窗口 */
+"settings.title" = "OrbitHub 设置";
+"settings.tab.slots" = "槽位";
+"settings.tab.appearance" = "外观";
+"settings.tab.triggers" = "触发方式";
+"settings.tab.general" = "通用";
+"settings.alert.title" = "OrbitHub";
+"settings.backup.exported" = "配置已导出。";
+"settings.backup.imported" = "配置已导入。";
+
+/* 槽位编排器 */
+"composer.list.title" = "扇环槽位";
+"composer.list.count_format" = "已使用 %1$d / %2$d 个槽位";
+"composer.list.hint" = "从访达拖入应用、文件夹或文件即可添加；拖动行可调整顺序，双击行可编辑。";
+"composer.add_items" = "添加…";
+"composer.add_items.help" = "添加应用、文件夹或文件";
+"composer.new_url" = "新建链接…";
+"composer.edit" = "编辑…";
+"composer.remove" = "移除";
+"composer.move_up" = "上移";
+"composer.move_down" = "下移";
+"composer.row.running" = "正在运行";
+"composer.row.letter_help" = "快捷字母";
+"composer.preview.accessibility_label" = "实时扇环预览";
+"composer.add_panel.message" = "选择要加入扇环的应用、文件夹或文件。";
+"composer.add_panel.prompt" = "添加";
+"composer.status.added_format" = "已添加 %d 个槽位";
+"composer.status.duplicates_format" = "%d 项已在扇环中";
+"composer.status.full_format" = "扇环最多容纳 %1$d 个槽位，%2$d 项未添加";
+"composer.status.unavailable_format" = "%d 项无法读取";
+"composer.status.separator" = "；";
+
+/* 槽位编辑 */
+"editor.title.new" = "新建槽位";
+"editor.title.edit" = "编辑槽位";
+"editor.untitled" = "未命名";
+"editor.add" = "添加";
+"editor.save" = "保存";
+"editor.section.target" = "目标";
+"editor.section.display" = "名称与快捷字母";
+"editor.section.icon" = "图标";
+"editor.target_kind" = "类型";
+"editor.application" = "应用程序";
+"editor.location" = "位置";
+"editor.not_chosen" = "尚未选择";
+"editor.choose" = "选择…";
+"editor.url" = "链接地址";
+"editor.url.placeholder" = "https://example.com 或应用协议链接…";
+"editor.url.saved_as_format" = "将保存为 %@";
+"editor.url.opens_with_format" = "将由 %@ 打开";
+"editor.display_name" = "显示名称";
+"editor.shortcut_letter" = "快捷字母";
+"editor.shortcut_letter.help" = "留空时自动取名称首字母（中文名称取拼音首字母）。";
+"editor.icon_style" = "样式";
+"editor.icon.automatic" = "自动";
+"editor.icon.symbol" = "系统符号";
+"editor.icon.custom_image" = "自定义图片";
+"editor.icon.automatic.application" = "使用应用程序自身的图标。";
+"editor.icon.automatic.file" = "使用该文件夹或文件在访达中的图标。";
+"editor.icon.automatic.url" = "软件深度链接使用对应应用的图标；网页链接使用地球图标。";
+"editor.symbol_name" = "符号名称";
+"editor.image" = "图片";
+"editor.choose_image" = "选择图片…";
+"editor.issue.missing_application" = "请选择一个应用程序。";
+"editor.issue.missing_file" = "请选择一个文件夹或文件。";
+"editor.issue.missing_url" = "请输入链接地址。";
+"editor.issue.invalid_url" = "无法打开此链接，请检查网址或协议格式。";
+"editor.issue.invalid_symbol" = "请选择一个符号，或输入有效的系统符号名称。";
+"editor.issue.missing_image" = "请选择一张图片。";
+"editor.replace_panel.message_format" = "为“%@”选择新的应用、文件夹或文件。";
+"editor.replace_panel.prompt" = "使用";
+"editor.target_panel.application_message" = "选择该槽位要启动的应用程序。";
+"editor.target_panel.file_message" = "选择该槽位要打开的文件夹或文件。";
+"editor.target_panel.prompt" = "选择";
+"editor.image_panel.message" = "选择一张图片作为该槽位的图标。";
+"error.editor.icon_copy_failed" = "无法将图片“%@”复制到 OrbitHub 配置文件夹。";
+
+/* 扇环右键菜单 */
+"ring.menu.edit" = "编辑此槽位…";
+"ring.menu.replace_target" = "更换目标…";
+"ring.menu.remove" = "移除此槽位";
+"ring.menu.open_settings" = "打开设置…";
+
+/* 外观 */
+"appearance.section.cards" = "卡片";
+"appearance.material" = "材质";
+"appearance.liquid_glass_requirement" = "液态玻璃需要 macOS 26 或更高版本。";
+"appearance.size" = "卡片尺寸";
+"appearance.upright" = "图标与字母始终保持正立";
+"appearance.running_indicator" = "显示应用运行状态圆点";
+"appearance.section.position" = "位置";
+"appearance.anchor_center" = "固定在屏幕中心展开扇环";
+"appearance.anchor_center.footer" = "关闭时，扇环在光标所在位置展开。";
+"appearance.section.motion" = "动画与反馈";
+"appearance.speed" = "动画速率";
+"appearance.haptics" = "触控板震动反馈";
+"appearance.replay" = "重新播放动画";
+
+/* 触发方式 */
+"triggers.section.hold" = "长按修饰键手势";
+"triggers.hold_modifier" = "修饰键";
+"triggers.threshold" = "长按时长";
+"triggers.threshold_value_format" = "%d 毫秒";
+"triggers.hold.footer" = "按住修饰键即可在光标处展开扇环，滑向目标卡片后松开即启动。长按计时期间按下任意其他按键会取消唤起，日常组合快捷键不受影响。";
+"triggers.section.shortcut" = "组合快捷键驻留模式";
+"triggers.shortcut" = "快捷键";
+"triggers.shortcut.footer" = "按一次后扇环保持展开。可点击卡片，或用方向键 / Tab 切换、数字键 1–9 直达，也可输入快捷字母后按回车键启动。";
+"triggers.section.permission" = "辅助功能权限";
+
+/* 快捷键录制 */
+"recorder.prompt" = "请按下快捷键…";
+"recorder.not_set" = "未设置";
+"recorder.clear" = "关闭此快捷键";
+"recorder.restore_default" = "恢复为 ⌥Space";
+"recorder.help" = "点按后按下新的快捷键";
+"recorder.accessibility_label" = "驻留模式快捷键";
+"recorder.idle_hint" = "点按输入框，然后按下包含 ⌘、⌥ 或 ⌃ 的组合键。";
+"recorder.recording_hint" = "请按下新的快捷键。按 Esc 保留原快捷键，按退格键（Delete）关闭快捷键。";
+"recorder.rejected.requires_modifier" = "请包含 ⌘、⌥ 或 ⌃（只有 F1–F20 可以单独使用）。";
+"recorder.rejected.reserved" = "该组合键已被 macOS 系统占用，请换一个组合。";
+
+/* 辅助功能权限 */
+"permission.granted" = "已获得辅助功能权限";
+"permission.granted.not_listening" = "权限已授予，但全局热键未能启动。请退出并重新打开 OrbitHub。";
+"permission.missing" = "需要辅助功能权限";
+"permission.missing.detail" = "在“系统设置 → 隐私与安全性 → 辅助功能”中允许 OrbitHub 之前，全局热键与长按手势不会生效。授权后此处状态会自动更新。";
+"permission.request" = "授予权限…";
+"permission.open_settings" = "打开系统设置";
+
+/* 通用 */
+"general.section.startup" = "启动";
+"general.launch_at_login" = "登录时自动打开 OrbitHub";
+"general.launch_at_login.requires_approval" = "请在“系统设置 → 通用 → 登录项”中允许 OrbitHub。";
+"general.launch_at_login.open_settings" = "打开登录项设置…";
+"general.launch_at_login.unavailable" = "仅在通过 OrbitHub.app 运行时可用。";
+"error.login_item.update_failed" = "无法更改登录项：%@";
+"general.section.language" = "界面语言";
+"general.language" = "显示语言";
+"general.language.system_format" = "跟随系统（当前：%@）";
+"general.language.zh_hans" = "简体中文";
+"general.language.en" = "English";
+"general.language.footer" = "当系统首选语言为简体中文时默认显示简体中文，其他系统语言默认显示 English。更改后界面会立即更新。";
+"general.section.backup" = "配置备份";
+"general.storage_location" = "配置文件夹";
+"general.reveal_in_finder" = "在访达中显示";
+"general.backup.footer" = "导出的 JSON 文件包含槽位列表以及外观与触发设置。导入备份会替换当前配置。";
+"backup.export_panel.message" = "选择导出 OrbitHub 配置文件的位置。";
+"backup.export_panel.prompt" = "导出";
+"backup.import_panel.message" = "选择要导入的 OrbitHub JSON 配置文件。";
+"backup.import_panel.prompt" = "导入";
+"general.section.help" = "帮助";
+"general.show_onboarding" = "重新显示欢迎引导…";
+"general.section.about" = "关于";
+"general.version" = "版本";
+"general.version.development" = "开发版本";
+"general.license" = "许可证";
+"general.about.privacy" = "OrbitHub 的全部处理都在本机完成，不发起任何网络请求，也不收集任何数据。";
+
+/* 首次启动引导 */
+"onboarding.window_title" = "欢迎使用 OrbitHub";
+"onboarding.welcome.title" = "欢迎使用 OrbitHub";
+"onboarding.welcome.subtitle" = "把常用的应用、文件夹和链接放到方位固定的扇环上，用方向记忆直接找到它们。";
+"onboarding.feature.hold.title_format" = "长按 %@ 唤起扇环";
+"onboarding.feature.hold.detail" = "扇环在光标处展开，滑向目标卡片后松开按键即可启动。";
+"onboarding.feature.shortcut.title_format" = "按 %@ 让扇环保持展开";
+"onboarding.feature.shortcut.detail" = "点击卡片，或使用方向键、数字键 1–9、快捷字母加回车键启动。";
+"onboarding.feature.center.title" = "拖到圆心";
+"onboarding.feature.center.detail" = "把运行中应用的卡片拖到圆心可退出该应用；把访达文件拖到圆心可通过隔空投送发送。";
+"onboarding.permission.title" = "授予辅助功能权限";
+"onboarding.permission.subtitle" = "OrbitHub 需要辅助功能权限来识别长按手势与全局快捷键。按键只在本机处理，不会被记录。";
+"onboarding.permission.step1" = "1. 点按“授予权限…”。";
+"onboarding.permission.step2" = "2. 在系统设置的“辅助功能”中打开 OrbitHub 的开关。";
+"onboarding.permission.step3" = "3. 回到这里，上方状态会自动更新。";
+"onboarding.ready.title" = "准备就绪";
+"onboarding.ready.subtitle_format" = "扇环已预先放入本机的 %d 个常用应用。你可以在设置中调整顺序、添加文件夹与链接，或更换外观。";
+"onboarding.ready.customize" = "自定义槽位、外观与快捷键";
+"onboarding.back" = "上一步";
+"onboarding.next" = "继续";
+"onboarding.later" = "稍后再说";
+"onboarding.finish" = "开始使用";
+"onboarding.page_format" = "第 %1$d 页，共 %2$d 页";

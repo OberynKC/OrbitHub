@@ -68,6 +68,17 @@ swift test
 ./scripts/build_dmg.sh
 ```
 
+`build_app.sh` writes `build/OrbitHub.app` and signs it ad-hoc by default. Optional environment variables:
+
+| Variable | Effect |
+| :--- | :--- |
+| `UNIVERSAL=1` | Builds `arm64` and `x86_64` and merges them into one universal binary |
+| `CONFIGURATION=debug` | Debug build instead of release |
+| `CODESIGN_IDENTITY="Developer ID Application: …"` | Signs with a Developer ID certificate and the hardened runtime |
+| `VERSION` / `BUILD_NUMBER` | Overrides `CFBundleShortVersionString` / `CFBundleVersion` from `Config/Info.plist` |
+
+An ad-hoc signature changes with every build, so macOS asks for Accessibility permission again after each rebuild.
+
 ## Acknowledgments
 
 OrbitHub is an independent clean-room implementation inspired by two wonderful radial interface projects:

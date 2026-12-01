@@ -68,3 +68,189 @@
 "preview.replay" = "Replay";
 "preview.sample_slot_format" = "Sample %d";
 "preview.hint" = "Preview only: nothing is launched or quit here. Drag a running app's card toward the center to see the gravity vortex and release it inside to see the dissolve; drag Finder files onto the ring to see the AirDrop indicator.";
+
+/* Common */
+"common.ok" = "OK";
+"common.cancel" = "Cancel";
+
+/* Settings Window */
+"settings.title" = "OrbitHub Settings";
+"settings.tab.slots" = "Slots";
+"settings.tab.appearance" = "Appearance";
+"settings.tab.triggers" = "Triggers";
+"settings.tab.general" = "General";
+"settings.alert.title" = "OrbitHub";
+"settings.backup.exported" = "Configuration exported.";
+"settings.backup.imported" = "Configuration imported.";
+
+/* Slot Composer */
+"composer.list.title" = "Ring Slots";
+"composer.list.count_format" = "%1$d of %2$d slots";
+"composer.list.hint" = "Drag apps, folders, or files in from Finder to add them. Drag rows to reorder; double-click a row to edit it.";
+"composer.add_items" = "Add…";
+"composer.add_items.help" = "Add apps, folders, or files";
+"composer.new_url" = "New URL…";
+"composer.edit" = "Edit…";
+"composer.remove" = "Remove";
+"composer.move_up" = "Move Up";
+"composer.move_down" = "Move Down";
+"composer.row.running" = "Running";
+"composer.row.letter_help" = "Shortcut letter";
+"composer.preview.accessibility_label" = "Live ring preview";
+"composer.add_panel.message" = "Choose apps, folders, or files to add to the ring.";
+"composer.add_panel.prompt" = "Add";
+"composer.status.added_format" = "Added %d slot(s)";
+"composer.status.duplicates_format" = "%d item(s) already in the ring";
+"composer.status.full_format" = "the ring holds at most %1$d slots, %2$d item(s) not added";
+"composer.status.unavailable_format" = "%d item(s) could not be read";
+"composer.status.separator" = "; ";
+
+/* Slot Editor */
+"editor.title.new" = "New Slot";
+"editor.title.edit" = "Edit Slot";
+"editor.untitled" = "Untitled";
+"editor.add" = "Add";
+"editor.save" = "Save";
+"editor.section.target" = "Target";
+"editor.section.display" = "Name & Shortcut Letter";
+"editor.section.icon" = "Icon";
+"editor.target_kind" = "Type";
+"editor.application" = "Application";
+"editor.location" = "Location";
+"editor.not_chosen" = "Not chosen";
+"editor.choose" = "Choose…";
+"editor.url" = "URL";
+"editor.url.placeholder" = "https://example.com or app-scheme://…";
+"editor.url.saved_as_format" = "Will be saved as %@";
+"editor.url.opens_with_format" = "Opens with %@";
+"editor.display_name" = "Display Name";
+"editor.shortcut_letter" = "Shortcut Letter";
+"editor.shortcut_letter.help" = "Leave empty to use the first letter of the name (Chinese names use the Pinyin initial).";
+"editor.icon_style" = "Style";
+"editor.icon.automatic" = "Automatic";
+"editor.icon.symbol" = "SF Symbol";
+"editor.icon.custom_image" = "Custom Image";
+"editor.icon.automatic.application" = "Uses the application's own icon.";
+"editor.icon.automatic.file" = "Uses the Finder icon of the folder or file.";
+"editor.icon.automatic.url" = "App links use the icon of the app that opens them; web links use a globe.";
+"editor.symbol_name" = "Symbol Name";
+"editor.image" = "Image";
+"editor.choose_image" = "Choose Image…";
+"editor.issue.missing_application" = "Choose an application.";
+"editor.issue.missing_file" = "Choose a folder or file.";
+"editor.issue.missing_url" = "Enter a URL.";
+"editor.issue.invalid_url" = "This URL cannot be opened. Check the address or scheme.";
+"editor.issue.invalid_symbol" = "Pick a symbol or enter a valid SF Symbol name.";
+"editor.issue.missing_image" = "Choose an image.";
+"editor.replace_panel.message_format" = "Choose a new app, folder, or file for “%@”.";
+"editor.replace_panel.prompt" = "Use";
+"editor.target_panel.application_message" = "Choose the application for this slot.";
+"editor.target_panel.file_message" = "Choose the folder or file for this slot.";
+"editor.target_panel.prompt" = "Choose";
+"editor.image_panel.message" = "Choose an image to use as this slot's icon.";
+"error.editor.icon_copy_failed" = "The image “%@” could not be copied into OrbitHub's settings folder.";
+
+/* Ring Right-Click Menu */
+"ring.menu.edit" = "Edit This Slot…";
+"ring.menu.replace_target" = "Change Target…";
+"ring.menu.remove" = "Remove This Slot";
+"ring.menu.open_settings" = "Open Settings…";
+
+/* Appearance */
+"appearance.section.cards" = "Cards";
+"appearance.material" = "Material";
+"appearance.liquid_glass_requirement" = "Liquid Glass requires macOS 26 or later.";
+"appearance.size" = "Card Size";
+"appearance.upright" = "Keep icons and letters upright";
+"appearance.running_indicator" = "Show running indicator for apps";
+"appearance.section.position" = "Position";
+"appearance.anchor_center" = "Open the ring at the center of the screen";
+"appearance.anchor_center.footer" = "When off, the ring opens at the pointer.";
+"appearance.section.motion" = "Motion & Feedback";
+"appearance.speed" = "Animation Speed";
+"appearance.haptics" = "Trackpad haptic feedback";
+"appearance.replay" = "Replay Animation";
+
+/* Triggers */
+"triggers.section.hold" = "Hold Modifier Gesture";
+"triggers.hold_modifier" = "Modifier Key";
+"triggers.threshold" = "Hold Delay";
+"triggers.threshold_value_format" = "%d ms";
+"triggers.hold.footer" = "Hold the key to open the ring at the pointer, glide to a card, and release to launch it. Pressing any other key during the delay cancels, so regular shortcuts keep working.";
+"triggers.section.shortcut" = "Toggle Shortcut";
+"triggers.shortcut" = "Shortcut";
+"triggers.shortcut.footer" = "Press once to keep the ring open. Then click a card, use the arrow keys or Tab, press 1–9, or type a shortcut letter and press Return.";
+"triggers.section.permission" = "Accessibility Permission";
+
+/* Shortcut Recorder */
+"recorder.prompt" = "Type shortcut…";
+"recorder.not_set" = "Not Set";
+"recorder.clear" = "Turn off the shortcut";
+"recorder.restore_default" = "Restore ⌥Space";
+"recorder.help" = "Click, then press the new shortcut";
+"recorder.accessibility_label" = "Toggle shortcut";
+"recorder.idle_hint" = "Click the field and press a combination that includes ⌘, ⌥ or ⌃.";
+"recorder.recording_hint" = "Press the new shortcut. Esc keeps the current one; Delete turns it off.";
+"recorder.rejected.requires_modifier" = "Include ⌘, ⌥ or ⌃ (only F1–F20 work on their own).";
+"recorder.rejected.reserved" = "macOS already uses this shortcut. Try another combination.";
+
+/* Accessibility Permission */
+"permission.granted" = "Accessibility permission granted";
+"permission.granted.not_listening" = "Permission is granted, but the global hotkeys could not start. Quit and reopen OrbitHub.";
+"permission.missing" = "Accessibility permission required";
+"permission.missing.detail" = "Global hotkeys and the hold gesture stay off until OrbitHub is allowed in System Settings → Privacy & Security → Accessibility. This status updates automatically.";
+"permission.request" = "Grant Permission…";
+"permission.open_settings" = "Open System Settings";
+
+/* General */
+"general.section.startup" = "Startup";
+"general.launch_at_login" = "Open OrbitHub at login";
+"general.launch_at_login.requires_approval" = "Allow OrbitHub under System Settings → General → Login Items.";
+"general.launch_at_login.open_settings" = "Open Login Items…";
+"general.launch_at_login.unavailable" = "Available when OrbitHub runs from OrbitHub.app.";
+"error.login_item.update_failed" = "The login item could not be changed: %@";
+"general.section.language" = "Language";
+"general.language" = "Interface Language";
+"general.language.system_format" = "Follow System (Current: %@)";
+"general.language.zh_hans" = "简体中文";
+"general.language.en" = "English";
+"general.language.footer" = "Defaults to Simplified Chinese when macOS is set to Simplified Chinese, and English otherwise. Changes take effect immediately.";
+"general.section.backup" = "Configuration Backup";
+"general.storage_location" = "Settings Folder";
+"general.reveal_in_finder" = "Show in Finder";
+"general.backup.footer" = "Exports slots together with appearance and trigger settings as a JSON file. Importing replaces the current configuration.";
+"backup.export_panel.message" = "Choose where to export OrbitHub's configuration.";
+"backup.export_panel.prompt" = "Export";
+"backup.import_panel.message" = "Choose an OrbitHub JSON configuration file to import.";
+"backup.import_panel.prompt" = "Import";
+"general.section.help" = "Help";
+"general.show_onboarding" = "Show Welcome Guide…";
+"general.section.about" = "About";
+"general.version" = "Version";
+"general.version.development" = "Development build";
+"general.license" = "License";
+"general.about.privacy" = "OrbitHub works entirely on this Mac. It makes no network requests and collects no data.";
+
+/* Onboarding */
+"onboarding.window_title" = "Welcome to OrbitHub";
+"onboarding.welcome.title" = "Welcome to OrbitHub";
+"onboarding.welcome.subtitle" = "Your apps, folders, and links on a ring with fixed directions, so reaching them becomes muscle memory.";
+"onboarding.feature.hold.title_format" = "Hold %@ to open the ring";
+"onboarding.feature.hold.detail" = "The ring opens at the pointer. Glide toward a card and release the key to launch it.";
+"onboarding.feature.shortcut.title_format" = "Press %@ to keep the ring open";
+"onboarding.feature.shortcut.detail" = "Click a card, or use the arrow keys, 1–9, or a shortcut letter and Return.";
+"onboarding.feature.center.title" = "Drop onto the center";
+"onboarding.feature.center.detail" = "Drag a running app's card to the center to quit it; drop Finder files there to send them with AirDrop.";
+"onboarding.permission.title" = "Allow Accessibility Access";
+"onboarding.permission.subtitle" = "OrbitHub needs Accessibility access to notice the hold gesture and the global shortcut. Key presses are handled only on this Mac and are never recorded.";
+"onboarding.permission.step1" = "1. Click “Grant Permission…”.";
+"onboarding.permission.step2" = "2. In System Settings, switch on OrbitHub under Accessibility.";
+"onboarding.permission.step3" = "3. Come back here. The status above updates by itself.";
+"onboarding.ready.title" = "You're All Set";
+"onboarding.ready.subtitle_format" = "Your ring starts with %d apps found on this Mac. Rearrange them, add folders and links, or pick a different look in Settings.";
+"onboarding.ready.customize" = "Customize slots, look, and shortcuts";
+"onboarding.back" = "Back";
+"onboarding.next" = "Continue";
+"onboarding.later" = "Later";
+"onboarding.finish" = "Start Using OrbitHub";
+"onboarding.page_format" = "Page %1$d of %2$d";

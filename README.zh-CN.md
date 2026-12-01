@@ -68,6 +68,17 @@ swift test
 ./scripts/build_dmg.sh
 ```
 
+`build_app.sh` 默认输出 `build/OrbitHub.app` 并进行 Ad-hoc 签名，可通过以下环境变量调整：
+
+| 变量 | 作用 |
+| :--- | :--- |
+| `UNIVERSAL=1` | 分别编译 `arm64` 与 `x86_64` 并合并为通用二进制 |
+| `CONFIGURATION=debug` | 以 Debug 配置编译（默认 Release） |
+| `CODESIGN_IDENTITY="Developer ID Application: …"` | 使用 Developer ID 证书并启用强化运行时签名 |
+| `VERSION` / `BUILD_NUMBER` | 覆盖 `Config/Info.plist` 中的 `CFBundleShortVersionString` / `CFBundleVersion` |
+
+Ad-hoc 签名在每次构建后都会变化，因此重新构建后 macOS 会再次要求授予辅助功能权限。
+
 ## 致谢（Acknowledgments）
 
 OrbitHub 为从零独立编写的开源实现，交互理念受到以下两款优秀径向菜单项目的启发，特此致谢：

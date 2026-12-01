@@ -236,11 +236,15 @@ final class OverlayDropContainerView: NSView {
 // MARK: - Overlay Panel Controller
 
 /// Coordinates the live radial overlay: cross-Space `NSPanel` placement, hover tracking, safe cancel with
-/// previous-app focus restoration, target launching, running-app center quit, and Finder file AirDrop.
+/// previous-app focus restoration, target launching, running-app center quit, Finder file AirDrop, and the
+/// card right-click menu.
 @MainActor
 public final class OverlayPanelController {
     public let viewModel: RadialRingViewModel
     public var onVisibilityChanged: ((_ isOpen: Bool, _ mode: InvocationMode?) -> Void)?
+    /// Called with the action chosen from a card's right-click menu. For `.remove` the ring stays open and is
+    /// refreshed from `SlotStore` afterwards; for every other action the ring closes first.
+    public var onSlotContextAction: ((SlotContextAction, LaunchSlot) -> Void)?
 
     private let slotStore: SlotStore
     private let launchExecutor: LaunchExecutor
@@ -252,6 +256,8 @@ public final class OverlayPanelController {
     private var globalMouseMoveMonitor: Any?
     private var globalMouseDownMonitor: Any?
     private var localKeyDownMonitor: Any?
+    private var localRightMouseDownMonitor: Any?
+    private var activeContextMenu: SectorCardContextMenu?
 
     public init(
         slotStore: SlotStore,
@@ -494,6 +500,11 @@ public final class OverlayPanelController {
             guard let self, self.isVisible else { return event }
             return self.handlePanelKeyDown(event) ? nil : event
         }
+
+        localRightMouseDownMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown]) { [weak self] event in
+            guard let self, self.isVisible, event.window === self.panel else { return event }
+            return self.presentSlotContextMenu(for: event) ? nil : event
+        }
     }
 
     private func removeOpenMonitors() {
@@ -508,6 +519,52 @@ public final class OverlayPanelController {
         if let monitor = localKeyDownMonitor {
             NSEvent.removeMonitor(monitor)
             localKeyDownMonitor = nil
+        }
+        if let monitor = localRightMouseDownMonitor {
+            NSEvent.removeMonitor(monitor)
+            localRightMouseDownMonitor = nil
+        }
+    }
+
+    // MARK: - Card Right-Click Menu
+
+    /// Shows the right-click menu for the card under the pointer.
+    /// - Returns: `true` when a menu was shown (the click landed on a card).
+    @discardableResult
+    private func presentSlotContextMenu(for event: NSEvent) -> Bool {
+        let localPoint = containerView.convert(event.locationInWindow, from: nil)
+        let offset = OverlayPanelGeometry.ringOffsetFromAppKitPoint(localPoint, viewBounds: containerView.bounds)
+        guard viewModel.acceptsKeyboardInput, let slot = viewModel.slot(atOffset: offset) else {
+            return false
+        }
+
+        if viewModel.pinToShortcutMode() {
+            // Releasing the hold modifier while the menu is open must neither launch a slot nor close the ring.
+            onVisibilityChanged?(true, .shortcutPinned)
+            panel.makeKey()
+        }
+        viewModel.highlightSlot(slot.id)
+
+        let contextMenu = SectorCardContextMenu(
+            slot: slot,
+            canRemove: viewModel.slots.count > LaunchSlot.minSlotCount
+        ) { [weak self] action in
+            self?.performContextAction(action, on: slot)
+        }
+        activeContextMenu = contextMenu
+        contextMenu.menu.popUp(positioning: nil, at: localPoint, in: containerView)
+        return true
+    }
+
+    private func performContextAction(_ action: SlotContextAction, on slot: LaunchSlot) {
+        activeContextMenu = nil
+        switch action {
+        case .remove:
+            onSlotContextAction?(.remove, slot)
+            syncFromStore()
+        case .edit, .replaceTarget, .openSettings:
+            dismiss(restorePreviousApplication: false)
+            onSlotContextAction?(action, slot)
         }
     }
 

@@ -50,7 +50,12 @@ final class RingPreviewWindowController: NSWindowController, NSWindowDelegate {
 
     var isVisible: Bool { window?.isVisible ?? false }
 
+    func refreshLocalization() {
+        window?.title = L10n.tr("preview.title")
+    }
+
     func present() {
+        refreshLocalization()
         NSApp.activate()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
@@ -81,6 +86,9 @@ struct RingPreviewView: View {
     private var slotCount: Int { slotCountState.wrappedValue }
 
     var body: some View {
+        let localization = AppLocalization.shared
+        let languageRevision = localization.revision
+
         VStack(spacing: 0) {
             GeometryReader { proxy in
                 RadialRingView(viewModel: viewModel)
@@ -89,8 +97,10 @@ struct RingPreviewView: View {
                     .onChange(of: proxy.size) { _, newSize in fitRing(in: newSize) }
             }
             controlBar
+                .id(languageRevision)
                 .padding(12)
         }
+        .environment(\.locale, localization.resolved.locale)
         .onChange(of: preferences) { _, newValue in
             viewModel.update(slots: previewSlots, preferences: newValue)
             fitRing(in: ringAreaState.wrappedValue)
@@ -99,6 +109,9 @@ struct RingPreviewView: View {
             viewModel.update(slots: previewSlots, preferences: preferences)
             fitRing(in: ringAreaState.wrappedValue)
             viewModel.replay()
+        }
+        .onChange(of: languageRevision) { _, _ in
+            viewModel.update(slots: previewSlots, preferences: preferences)
         }
     }
 
