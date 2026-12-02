@@ -90,13 +90,15 @@ public enum L10n {
         return Bundle.module
     }()
 
-    private static let localizedBundles: [String: Bundle] = {
-        var table: [String: Bundle] = [:]
+    private static let stringTables: [String: [String: String]] = {
+        var tables: [String: [String: String]] = [:]
         for language in ResolvedAppLanguage.allCases {
             let id = language.localeIdentifier
-            table[id] = resolveLocalizedBundle(for: id)
+            if let table = loadStringTable(for: id) {
+                tables[id] = table
+            }
         }
-        return table
+        return tables
     }()
 
     private static let languageLock = OSAllocatedUnfairLock<LanguageState>(
@@ -132,16 +134,42 @@ public enum L10n {
     /// Resolves a localized string key from `Localizable.strings`, optionally pinned to a specific locale (`"en"`, `"zh-Hans"`).
     public static func tr(_ key: String, localeIdentifier: String? = nil, _ arguments: CVarArg...) -> String {
         let effectiveLocale = localeIdentifier ?? resolvedLanguage.localeIdentifier
-        let targetBundle = localizedBundles[effectiveLocale] ?? resolveLocalizedBundle(for: effectiveLocale)
-
-        let format = targetBundle.localizedString(forKey: key, value: key, table: "Localizable")
+        let format: String
+        if let table = stringTables[effectiveLocale] ?? loadStringTable(for: effectiveLocale),
+           let localized = table[key] {
+            format = localized
+        } else {
+            let targetBundle = resolveLocalizedBundle(for: effectiveLocale)
+            format = targetBundle.localizedString(forKey: key, value: key, table: "Localizable")
+        }
         guard !arguments.isEmpty else {
             return format
         }
         return String(format: format, locale: Locale(identifier: effectiveLocale), arguments: arguments)
     }
 
+    private static func loadStringTable(for localeIdentifier: String) -> [String: String]? {
+        let directory = "\(localeIdentifier).lproj"
+        let candidates: [String?] = [
+            bundle.path(forResource: "Localizable", ofType: "strings", inDirectory: directory),
+            Bundle.main.path(forResource: "Localizable", ofType: "strings", inDirectory: directory),
+            bundle.resourceURL?.appendingPathComponent(directory).appendingPathComponent("Localizable.strings").path,
+            bundle.bundleURL.appendingPathComponent(directory).appendingPathComponent("Localizable.strings").path
+        ]
+        for case let path? in candidates {
+            if let table = NSDictionary(contentsOfFile: path) as? [String: String], !table.isEmpty {
+                return table
+            }
+        }
+        return nil
+    }
+
     private static func resolveLocalizedBundle(for localeIdentifier: String) -> Bundle {
+        let directory = "\(localeIdentifier).lproj"
+        if let stringsPath = bundle.path(forResource: "Localizable", ofType: "strings", inDirectory: directory),
+           let localized = Bundle(path: (stringsPath as NSString).deletingLastPathComponent) {
+            return localized
+        }
         if let lprojPath = bundle.path(forResource: localeIdentifier, ofType: "lproj"),
            let localized = Bundle(path: lprojPath) {
             return localized
