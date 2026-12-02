@@ -7,6 +7,7 @@ public final class IconResolver {
     public static let shared = IconResolver()
 
     private let cache = NSCache<NSString, NSImage>()
+    private var keysBySlotID: [UUID: Set<NSString>] = [:]
     private let backingScaleFactor: CGFloat
 
     public init(countLimit: Int = 128, backingScaleFactor: CGFloat = 2.0) {
@@ -24,16 +25,20 @@ public final class IconResolver {
 
         let resolved = resolveUncachedImage(for: slot, pointSize: clampedSize)
         cache.setObject(resolved, forKey: key)
+        keysBySlotID[slot.id, default: []].insert(key)
         return resolved
     }
 
     /// Removes cached entries matching a specific slot ID (call after editing target or icon override).
     public func invalidateCache(for slotID: UUID) {
-        // NSCache does not enumerate keys directly; clearing lightweight icon cache guarantees immediate consistency.
-        cache.removeAllObjects()
+        guard let keys = keysBySlotID.removeValue(forKey: slotID) else { return }
+        for key in keys {
+            cache.removeObject(forKey: key)
+        }
     }
 
     public func clearCache() {
+        keysBySlotID.removeAll()
         cache.removeAllObjects()
     }
 
@@ -80,16 +85,14 @@ public final class IconResolver {
                let locatedURL = workspace.urlForApplication(withBundleIdentifier: bundleIdentifier) {
                 return rasterize(workspace.icon(forFile: locatedURL.path), pointSize: pointSize)
             }
-            return makeSFSymbolImage(named: "app.dashed", pointSize: pointSize, accessibilityDescription: displayName)
-                ?? fallbackPlaceholder(pointSize: pointSize)
+            return symbolOrPlaceholder(named: "app.dashed", pointSize: pointSize, description: displayName)
 
         case .fileSystem(let path, let isDirectory):
             if fm.fileExists(atPath: path) {
                 return rasterize(workspace.icon(forFile: path), pointSize: pointSize)
             }
             let fallbackSymbol = isDirectory ? "folder.fill" : "doc.fill"
-            return makeSFSymbolImage(named: fallbackSymbol, pointSize: pointSize, accessibilityDescription: displayName)
-                ?? fallbackPlaceholder(pointSize: pointSize)
+            return symbolOrPlaceholder(named: fallbackSymbol, pointSize: pointSize, description: displayName)
 
         case .url(let urlString):
             if let parsedURL = URL(string: urlString),
@@ -99,16 +102,26 @@ public final class IconResolver {
                 if !isWebScheme, let appURL = workspace.urlForApplication(toOpen: parsedURL) {
                     return rasterize(workspace.icon(forFile: appURL.path), pointSize: pointSize)
                 }
-                let symbol = isWebScheme ? "globe" : "link"
-                return makeSFSymbolImage(named: symbol, pointSize: pointSize, accessibilityDescription: displayName)
-                    ?? fallbackPlaceholder(pointSize: pointSize)
+                return symbolOrPlaceholder(
+                    named: isWebScheme ? "globe" : "link",
+                    pointSize: pointSize,
+                    description: displayName
+                )
             }
-            return makeSFSymbolImage(named: "link", pointSize: pointSize, accessibilityDescription: displayName)
-                ?? fallbackPlaceholder(pointSize: pointSize)
+            return symbolOrPlaceholder(named: "link", pointSize: pointSize, description: displayName)
         }
     }
 
     // MARK: - Rendering Helpers
+
+    private func symbolOrPlaceholder(
+        named symbolName: String,
+        pointSize: CGFloat,
+        description: String
+    ) -> NSImage {
+        makeSFSymbolImage(named: symbolName, pointSize: pointSize, accessibilityDescription: description)
+            ?? NSImage(size: NSSize(width: pointSize, height: pointSize))
+    }
 
     private func makeSFSymbolImage(
         named symbolName: String,
@@ -123,17 +136,13 @@ public final class IconResolver {
         }
         let config = NSImage.SymbolConfiguration(pointSize: pointSize * 0.62, weight: .medium)
         let configured = baseSymbol.withSymbolConfiguration(config) ?? baseSymbol
-        let rendered = rasterize(configured, pointSize: pointSize, preserveAspectFit: true)
+        let rendered = rasterize(configured, pointSize: pointSize)
         // Template images take the surrounding foreground color, keeping symbols legible on every card material.
         rendered.isTemplate = true
         return rendered
     }
 
-    private func rasterize(
-        _ source: NSImage,
-        pointSize: CGFloat,
-        preserveAspectFit: Bool = true
-    ) -> NSImage {
+    private func rasterize(_ source: NSImage, pointSize: CGFloat) -> NSImage {
         let pixelDimension = max(1, Int((pointSize * backingScaleFactor).rounded()))
         guard let bitmapRep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
@@ -159,9 +168,8 @@ public final class IconResolver {
             NSGraphicsContext.current = context
             context.imageInterpolation = .high
 
-            let canvasRect = NSRect(x: 0, y: 0, width: pointSize, height: pointSize)
             let drawRect: NSRect
-            if preserveAspectFit, source.size.width > 0, source.size.height > 0 {
+            if source.size.width > 0, source.size.height > 0 {
                 let scale = min(pointSize / source.size.width, pointSize / source.size.height)
                 let drawWidth = source.size.width * scale
                 let drawHeight = source.size.height * scale
@@ -172,7 +180,7 @@ public final class IconResolver {
                     height: drawHeight
                 )
             } else {
-                drawRect = canvasRect
+                drawRect = NSRect(x: 0, y: 0, width: pointSize, height: pointSize)
             }
 
             source.draw(
@@ -187,10 +195,6 @@ public final class IconResolver {
         let output = NSImage(size: NSSize(width: pointSize, height: pointSize))
         output.addRepresentation(bitmapRep)
         return output
-    }
-
-    private func fallbackPlaceholder(pointSize: CGFloat) -> NSImage {
-        NSImage(size: NSSize(width: pointSize, height: pointSize))
     }
 
     private func makeCacheKey(for slot: LaunchSlot, pointSize: CGFloat) -> NSString {

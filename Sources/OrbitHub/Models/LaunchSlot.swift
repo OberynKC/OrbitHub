@@ -282,3 +282,10 @@ public struct LaunchSlot: Identifiable, Codable, Hashable, Sendable {
         )
     }
 }
+
+extension URL {
+    /// Symlink-resolved, standardized, lowercased file path used for deduplicating bundles and file targets.
+    var canonicalFilePath: String {
+        resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
+    }
+}

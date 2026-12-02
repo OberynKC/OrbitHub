@@ -111,7 +111,6 @@ public struct RingLayout: Equatable, Sendable {
 
     public var totalScale: CGFloat { cardScale * arcScale }
     public var sideTilt: Angle { .degrees(Self.sideTiltDegrees) }
-    public var totalArcDegrees: Double { Double(slotCount) * stepDegrees }
     public var radialDepth: CGFloat { outerRadius - innerRadius }
 
     /// Half of the angle subtended by the card's outer edge; above `stepDegrees / 2` the outer edges overlap.
@@ -122,6 +121,15 @@ public struct RingLayout: Equatable, Sendable {
     /// Square panel edge that fits the fully expanded ring, a highlighted card, and its shadow.
     public var panelSide: CGFloat {
         ceil(2 * (outerRadius * Self.selectedScale + Self.baseEdgeMargin * totalScale))
+    }
+
+    /// Computes `panelSide` directly from `slotCount` and `cardScale` without constructing path geometry.
+    public static func panelSide(slotCount: Int, cardScale: CGFloat = 1.0) -> CGFloat {
+        let count = min(max(slotCount, LaunchSlot.minSlotCount), LaunchSlot.maxSlotCount)
+        let step = stepDegrees(forSlotCount: count)
+        let total = max(0.5, cardScale) * arcScale(forSlotCount: count, stepDegrees: step)
+        let outer = baseOuterRadius * total
+        return ceil(2 * (outer * selectedScale + baseEdgeMargin * total))
     }
 
     /// Pointer distance beyond which hover clears for safe cancellation (DESIGN.md §2.1).

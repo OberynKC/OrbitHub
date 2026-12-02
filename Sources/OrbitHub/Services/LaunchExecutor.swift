@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import Observation
+import os
 
 /// Typed errors emitted when launching or activating a slot target fails.
 public enum LaunchExecutionError: LocalizedError, Equatable, Sendable {
@@ -191,8 +192,8 @@ public final class LaunchExecutor {
     public private(set) var runningBundleIdentifiers: Set<String> = []
     public private(set) var runningApplicationPaths: Set<String> = []
 
-    private let workspace: any LaunchWorkspaceManaging
-    private var notificationTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private let workspace: any LaunchWorkspaceManaging
+    @ObservationIgnored private let notificationTasks = OSAllocatedUnfairLock<[Task<Void, Never>]>(initialState: [])
 
     public init(
         workspace: (any LaunchWorkspaceManaging)? = nil,
@@ -207,15 +208,24 @@ public final class LaunchExecutor {
     }
 
     deinit {
-        // Cancel is thread-safe on `Task`; grab immutable copy via nonisolated cancellation if needed.
+        let tasks = notificationTasks.withLock { stored in
+            defer { stored.removeAll() }
+            return stored
+        }
+        for task in tasks {
+            task.cancel()
+        }
     }
 
     /// Stops background workspace notification streams explicitly when tearing down a custom instance.
     public func stopObserving() {
-        for task in notificationTasks {
+        let tasks = notificationTasks.withLock { stored in
+            defer { stored.removeAll() }
+            return stored
+        }
+        for task in tasks {
             task.cancel()
         }
-        notificationTasks.removeAll()
     }
 
     /// Refreshes the in-memory set of currently running application bundle IDs and bundle paths.
@@ -228,7 +238,7 @@ public final class LaunchExecutor {
                 bundleIDs.insert(id)
             }
             if let url = app.bundleURL {
-                paths.insert(Self.canonicalPath(for: url))
+                paths.insert(url.canonicalFilePath)
             }
         }
 
@@ -245,8 +255,7 @@ public final class LaunchExecutor {
            runningBundleIdentifiers.contains(bundleIdentifier.lowercased()) {
             return true
         }
-        let canonical = Self.canonicalPath(for: URL(fileURLWithPath: path))
-        return runningApplicationPaths.contains(canonical)
+        return runningApplicationPaths.contains(URL(fileURLWithPath: path).canonicalFilePath)
     }
 
     /// Launches or activates `slot` according to DESIGN.md §2.3 rules.
@@ -355,7 +364,7 @@ public final class LaunchExecutor {
         bundleIdentifier: String?
     ) -> (any RunningApplicationControlling)? {
         let normalizedID = bundleIdentifier?.lowercased()
-        let targetPath = Self.canonicalPath(for: URL(fileURLWithPath: path))
+        let targetPath = URL(fileURLWithPath: path).canonicalFilePath
 
         return workspace.runningApplications().first { candidate in
             guard !candidate.isTerminated else { return false }
@@ -365,7 +374,7 @@ public final class LaunchExecutor {
                 return true
             }
             if let candidateURL = candidate.bundleURL,
-               Self.canonicalPath(for: candidateURL) == targetPath {
+               candidateURL.canonicalFilePath == targetPath {
                 return true
             }
             return false
@@ -379,18 +388,14 @@ public final class LaunchExecutor {
             NSWorkspace.didTerminateApplicationNotification
         ]
 
-        for name in names {
-            let task = Task { @MainActor [weak self] in
+        let tasks = names.map { name in
+            Task { @MainActor [weak self] in
                 for await _ in center.notifications(named: name) {
                     guard let self, !Task.isCancelled else { break }
                     self.refreshRunningApplications()
                 }
             }
-            notificationTasks.append(task)
         }
-    }
-
-    private static func canonicalPath(for url: URL) -> String {
-        url.resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
+        notificationTasks.withLock { $0.append(contentsOf: tasks) }
     }
 }

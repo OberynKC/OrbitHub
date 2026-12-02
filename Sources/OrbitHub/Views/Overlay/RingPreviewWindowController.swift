@@ -6,14 +6,20 @@ import SwiftUI
 @MainActor
 final class RingPreviewWindowController: NSWindowController, NSWindowDelegate {
     private let viewModel: RadialRingViewModel
+    private let onClose: (() -> Void)?
 
-    init(slotStore: SlotStore, launchExecutor: LaunchExecutor) {
+    init(
+        slotStore: SlotStore,
+        launchExecutor: LaunchExecutor,
+        onClose: (() -> Void)? = nil
+    ) {
         let model = RadialRingViewModel(
             slots: slotStore.slots,
             preferences: slotStore.preferences,
             launchExecutor: launchExecutor
         )
-        viewModel = model
+        self.viewModel = model
+        self.onClose = onClose
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 860),
@@ -48,8 +54,6 @@ final class RingPreviewWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) is not supported")
     }
 
-    var isVisible: Bool { window?.isVisible ?? false }
-
     func refreshLocalization() {
         window?.title = L10n.tr("preview.title")
     }
@@ -60,6 +64,10 @@ final class RingPreviewWindowController: NSWindowController, NSWindowDelegate {
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         viewModel.replay()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        onClose?()
     }
 }
 
@@ -118,9 +126,7 @@ struct RingPreviewView: View {
     /// Scales the ring geometry (not the view) so the whole panel fits the area above the control bar.
     private func fitRing(in area: CGSize) {
         ringAreaState.wrappedValue = area
-        guard area.width > 0, area.height > 0 else { return }
-        let fullSide = RingLayout(slotCount: viewModel.slots.count, cardSize: preferences.cardSize).panelSide
-        viewModel.setViewportScale(min(area.width, area.height) / fullSide)
+        viewModel.fitViewport(in: area)
     }
 
     /// The configured slots, trimmed or padded with sample web links to reach the chosen count.

@@ -5,7 +5,6 @@ import SwiftUI
 final class OrbitHubAppDelegate: NSObject, NSApplicationDelegate {
     let slotStore: SlotStore
     let launchExecutor: LaunchExecutor
-    let airDropService: AirDropService
     let globalTriggerService: GlobalTriggerService
     let overlayPanelController: OverlayPanelController
     let launchAtLoginService: LaunchAtLoginService
@@ -20,19 +19,10 @@ final class OrbitHubAppDelegate: NSObject, NSApplicationDelegate {
         AppLocalization.shared.apply(store.preferences.appLanguage, persistAppleLanguages: true)
 
         let executor = LaunchExecutor()
-        let airDrop = AirDropService()
-        let trigger = GlobalTriggerService(preferences: store.preferences)
-        let overlay = OverlayPanelController(
-            slotStore: store,
-            launchExecutor: executor,
-            airDropService: airDrop
-        )
-
         self.slotStore = store
         self.launchExecutor = executor
-        self.airDropService = airDrop
-        self.globalTriggerService = trigger
-        self.overlayPanelController = overlay
+        self.globalTriggerService = GlobalTriggerService(preferences: store.preferences)
+        self.overlayPanelController = OverlayPanelController(slotStore: store, launchExecutor: executor)
         self.launchAtLoginService = LaunchAtLoginService()
         self.slotEditor = SlotEditorViewModel(store: store, launchExecutor: executor)
 
@@ -60,14 +50,18 @@ final class OrbitHubAppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    func openRadialRingFromMenu() {
-        overlayPanelController.present(mode: .shortcutPinned)
-    }
-
     /// Opens the radial ring preview, rebuilding it from the current slots each time it is reopened.
     func showRingPreview() {
-        if ringPreviewController?.isVisible != true {
-            ringPreviewController = RingPreviewWindowController(slotStore: slotStore, launchExecutor: launchExecutor)
+        if ringPreviewController == nil {
+            ringPreviewController = RingPreviewWindowController(
+                slotStore: slotStore,
+                launchExecutor: launchExecutor,
+                onClose: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        self?.ringPreviewController = nil
+                    }
+                }
+            )
         }
         ringPreviewController?.present()
     }
@@ -101,10 +95,6 @@ final class OrbitHubAppDelegate: NSObject, NSApplicationDelegate {
             )
         }
         onboardingController?.present()
-    }
-
-    func requestAccessibilityPermission() {
-        _ = globalTriggerService.requestAccessibilityPermission()
     }
 
     func exportConfigurationFromMenu() {
@@ -203,34 +193,18 @@ struct OrbitHubApp: App {
 
     var body: some Scene {
         MenuBarExtra(L10n.tr("app.name"), systemImage: "circle.hexagongrid") {
-            StatusBarMenuContent(
-                slotStore: appDelegate.slotStore,
-                launchExecutor: appDelegate.launchExecutor,
-                globalTriggerService: appDelegate.globalTriggerService,
-                onOpenRadialRing: { appDelegate.openRadialRingFromMenu() },
-                onOpenSettings: { appDelegate.showSettings() },
-                onPreviewRing: { appDelegate.showRingPreview() },
-                onRequestAccessibility: { appDelegate.requestAccessibilityPermission() },
-                onExportConfiguration: { appDelegate.exportConfigurationFromMenu() },
-                onImportConfiguration: { appDelegate.importConfigurationFromMenu() }
-            )
+            StatusBarMenuContent(appDelegate: appDelegate)
         }
     }
 }
 
 private struct StatusBarMenuContent: View {
-    let slotStore: SlotStore
-    let launchExecutor: LaunchExecutor
-    let globalTriggerService: GlobalTriggerService
-    let onOpenRadialRing: () -> Void
-    let onOpenSettings: () -> Void
-    let onPreviewRing: () -> Void
-    let onRequestAccessibility: () -> Void
-    let onExportConfiguration: () -> Void
-    let onImportConfiguration: () -> Void
+    let appDelegate: OrbitHubAppDelegate
 
     var body: some View {
         let _ = AppLocalization.shared.revision
+        let slotStore = appDelegate.slotStore
+        let globalTriggerService = appDelegate.globalTriggerService
 
         Text(L10n.tr("menu.slot_count_format", slotStore.slots.count))
             .font(.caption)
@@ -238,7 +212,7 @@ private struct StatusBarMenuContent: View {
 
         if !globalTriggerService.isAccessibilityTrusted {
             Button(L10n.tr("menu.grant_accessibility")) {
-                onRequestAccessibility()
+                globalTriggerService.requestAccessibilityPermission()
             }
         } else if globalTriggerService.isListening {
             Text(L10n.tr("menu.trigger_active"))
@@ -249,7 +223,7 @@ private struct StatusBarMenuContent: View {
         Divider()
 
         Button(openRingButtonTitle) {
-            onOpenRadialRing()
+            appDelegate.overlayPanelController.present(mode: .shortcutPinned)
         }
 
         Divider()
@@ -260,6 +234,7 @@ private struct StatusBarMenuContent: View {
         } else {
             ForEach(slotStore.slots) { slot in
                 Button("[\(slot.effectiveShortcutLetter)] \(slot.displayName)") {
+                    let launchExecutor = appDelegate.launchExecutor
                     Task { @MainActor in
                         try? await launchExecutor.execute(slot)
                     }
@@ -270,22 +245,22 @@ private struct StatusBarMenuContent: View {
         Divider()
 
         Button(L10n.tr("menu.settings")) {
-            onOpenSettings()
+            appDelegate.showSettings()
         }
         .keyboardShortcut(",", modifiers: [.command])
 
         Button(L10n.tr("menu.preview_ring")) {
-            onPreviewRing()
+            appDelegate.showRingPreview()
         }
 
         Divider()
 
         Button(L10n.tr("menu.export_config")) {
-            onExportConfiguration()
+            appDelegate.exportConfigurationFromMenu()
         }
 
         Button(L10n.tr("menu.import_config")) {
-            onImportConfiguration()
+            appDelegate.importConfigurationFromMenu()
         }
 
         Divider()
@@ -297,7 +272,7 @@ private struct StatusBarMenuContent: View {
     }
 
     private var openRingButtonTitle: String {
-        let shortcut = slotStore.preferences.toggleShortcut
+        let shortcut = appDelegate.slotStore.preferences.toggleShortcut
         if shortcut.isEnabled {
             return L10n.tr("menu.open_ring_format", shortcut.displayString)
         }

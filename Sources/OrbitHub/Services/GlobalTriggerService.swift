@@ -1,5 +1,5 @@
 import AppKit
-@preconcurrency import ApplicationServices
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import Observation
@@ -22,13 +22,6 @@ public enum RingKeyboardParser {
         18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9,
         // Numeric keypad digits 1–9
         83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8, 92: 9
-    ]
-
-    private static let letterByKeyCode: [UInt16: String] = [
-        0: "A", 11: "B", 8: "C", 2: "D", 14: "E", 3: "F", 5: "G", 4: "H",
-        34: "I", 38: "J", 40: "K", 37: "L", 46: "M", 45: "N", 31: "O", 35: "P",
-        12: "Q", 15: "R", 1: "S", 17: "T", 32: "U", 9: "V", 13: "W", 7: "X",
-        16: "Y", 6: "Z"
     ]
 
     /// Parses a keyDown event for an open radial ring.
@@ -88,7 +81,7 @@ public enum RingKeyboardParser {
            CharacterSet.letters.contains(scalar) {
             return String(scalar).uppercased()
         }
-        return letterByKeyCode[keyCode]
+        return KeyShortcut.letterLabels[keyCode]
     }
 }
 
@@ -359,12 +352,11 @@ extension ShortcutModifiers {
 
     /// Extracts device-independent modifier bits from an `NSEvent.ModifierFlags` mask.
     public init(nsEventFlags flags: NSEvent.ModifierFlags) {
-        let independent = flags.intersection(.deviceIndependentFlagsMask)
         var result: ShortcutModifiers = []
-        if independent.contains(.command) { result.insert(.command) }
-        if independent.contains(.option) { result.insert(.option) }
-        if independent.contains(.control) { result.insert(.control) }
-        if independent.contains(.shift) { result.insert(.shift) }
+        if flags.contains(.command) { result.insert(.command) }
+        if flags.contains(.option) { result.insert(.option) }
+        if flags.contains(.control) { result.insert(.control) }
+        if flags.contains(.shift) { result.insert(.shift) }
         self = result
     }
 }
@@ -513,26 +505,23 @@ public final class GlobalTriggerService {
         guard let userInfo else {
             return Unmanaged.passUnretained(event)
         }
+        let isTapDisabled = (type == .tapDisabledByTimeout || type == .tapDisabledByUserInput)
+        let parsedInput = isTapDisabled ? nil : GlobalTriggerService.makeTriggerInput(type: type, event: event)
+        guard isTapDisabled || parsedInput != nil else {
+            return Unmanaged.passUnretained(event)
+        }
+
         let serviceAddress = UInt(bitPattern: userInfo)
-
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            MainActor.assumeIsolated {
-                guard let pointer = UnsafeRawPointer(bitPattern: serviceAddress) else { return }
-                let service = Unmanaged<GlobalTriggerService>.fromOpaque(pointer).takeUnretainedValue()
-                service.reenableEventTap()
-            }
-            return Unmanaged.passUnretained(event)
-        }
-
-        guard let input = GlobalTriggerService.makeTriggerInput(type: type, event: event) else {
-            return Unmanaged.passUnretained(event)
-        }
-
         // Safe because the tap's CFRunLoopSource is added exclusively to CFRunLoopGetMain().
-        let shouldConsume = MainActor.assumeIsolated {
+        let shouldConsume = MainActor.assumeIsolated { () -> Bool in
             guard let pointer = UnsafeRawPointer(bitPattern: serviceAddress) else { return false }
             let service = Unmanaged<GlobalTriggerService>.fromOpaque(pointer).takeUnretainedValue()
-            return service.processInput(input)
+            if isTapDisabled {
+                service.reenableEventTap()
+                return false
+            }
+            guard let parsedInput else { return false }
+            return service.processInput(parsedInput)
         }
         return shouldConsume ? nil : Unmanaged.passUnretained(event)
     }

@@ -57,8 +57,6 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) is not supported")
     }
 
-    var isVisible: Bool { window?.isVisible ?? false }
-
     func refreshLocalization() {
         window?.title = L10n.tr("onboarding.window_title")
     }

@@ -180,9 +180,7 @@ public final class SlotStore {
 
     public func exportConfiguration(to destinationURL: URL, exportedAt: Date = Date()) throws {
         let data = try exportConfigurationData(exportedAt: exportedAt)
-        let parentDir = destinationURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
-        try data.write(to: destinationURL, options: .atomic)
+        try Self.writeAtomically(data, to: destinationURL)
     }
 
     public func importConfiguration(from data: Data) throws {
@@ -195,9 +193,6 @@ public final class SlotStore {
         }
 
         if let fullBackup = try? decoder.decode(OrbitHubConfigurationBackup.self, from: data) {
-            if fullBackup.schemaVersion > OrbitHubConfigurationBackup.currentSchemaVersion {
-                throw SlotStoreError.unsupportedSchemaVersion(fullBackup.schemaVersion)
-            }
             let validated = try Self.validatedSlots(fullBackup.slots)
             slots = validated
             preferences = fullBackup.preferences
@@ -263,15 +258,24 @@ public final class SlotStore {
     }
 
     private func persistSlots() throws {
-        try FileManager.default.createDirectory(at: storageDirectoryURL, withIntermediateDirectories: true)
-        let data = try Self.makeEncoder().encode(slots)
-        try data.write(to: slotsFileURL, options: .atomic)
+        try Self.writeJSON(slots, to: slotsFileURL)
     }
 
     private func persistPreferences() throws {
-        try FileManager.default.createDirectory(at: storageDirectoryURL, withIntermediateDirectories: true)
-        let data = try Self.makeEncoder().encode(preferences)
-        try data.write(to: preferencesFileURL, options: .atomic)
+        try Self.writeJSON(preferences, to: preferencesFileURL)
+    }
+
+    private static func writeJSON<T: Encodable>(_ value: T, to fileURL: URL) throws {
+        let data = try makeEncoder().encode(value)
+        try writeAtomically(data, to: fileURL)
+    }
+
+    private static func writeAtomically(_ data: Data, to fileURL: URL) throws {
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try data.write(to: fileURL, options: .atomic)
     }
 
     // MARK: - Cold-Start Discovery & Validation
@@ -293,8 +297,7 @@ public final class SlotStore {
             guard fm.fileExists(atPath: candidateURL.path, isDirectory: &isDirectory), isDirectory.boolValue else {
                 return
             }
-            let canonicalPath = candidateURL.resolvingSymlinksInPath().standardizedFileURL.path
-            let dedupeKey = Bundle(url: candidateURL)?.bundleIdentifier?.lowercased() ?? canonicalPath.lowercased()
+            let dedupeKey = Bundle(url: candidateURL)?.bundleIdentifier?.lowercased() ?? candidateURL.canonicalFilePath
             guard seenIdentifiers.insert(dedupeKey).inserted else { return }
             discoveredAppURLs.append(candidateURL)
         }
@@ -345,30 +348,29 @@ public final class SlotStore {
     public static func makeApplicationSlot(from appURL: URL) -> LaunchSlot {
         let bundle = Bundle(url: appURL)
         let bundleID = bundle?.bundleIdentifier
-        let displayName = resolveApplicationDisplayName(for: appURL, bundle: bundle)
+        let displayName = applicationDisplayName(for: appURL, bundle: bundle)
         return LaunchSlot(
             displayName: displayName,
             target: .application(path: appURL.path, bundleIdentifier: bundleID)
         )
     }
 
-    private static func resolveApplicationDisplayName(for appURL: URL, bundle: Bundle?) -> String {
+    /// Resolves a clean user-facing application name without a trailing `.app` suffix.
+    public static func applicationDisplayName(for appURL: URL, bundle: Bundle? = nil) -> String {
         let rawDisplay = FileManager.default.displayName(atPath: appURL.path)
-        let strippedDisplay: String
-        if rawDisplay.lowercased().hasSuffix(".app") {
-            strippedDisplay = String(rawDisplay.dropLast(4))
-        } else {
-            strippedDisplay = rawDisplay
-        }
+        let strippedDisplay = rawDisplay.lowercased().hasSuffix(".app")
+            ? String(rawDisplay.dropLast(4))
+            : rawDisplay
         let trimmed = strippedDisplay.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             return trimmed
         }
-        if let bundleDisplay = bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
+        let resolvedBundle = bundle ?? Bundle(url: appURL)
+        if let bundleDisplay = resolvedBundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
            !bundleDisplay.isEmpty {
             return bundleDisplay
         }
-        if let bundleName = bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String,
+        if let bundleName = resolvedBundle?.object(forInfoDictionaryKey: "CFBundleName") as? String,
            !bundleName.isEmpty {
             return bundleName
         }

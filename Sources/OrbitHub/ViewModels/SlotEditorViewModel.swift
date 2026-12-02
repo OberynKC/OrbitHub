@@ -254,21 +254,30 @@ public struct SlotDraft: Identifiable, Equatable, Sendable {
         resolvedTarget.map(SlotEditorViewModel.suggestedDisplayName(for:)) ?? ""
     }
 
+    @MainActor
+    private func validatedComponents() -> Result<(LaunchTarget, SlotIconOverride), SlotDraftIssue> {
+        guard let target = resolvedTarget else {
+            switch kind {
+            case .application:
+                return .failure(.missingApplication)
+            case .fileSystem:
+                return .failure(.missingFileSystemItem)
+            case .url:
+                let isEmpty = urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                return .failure(isEmpty ? .missingURL : .invalidURL)
+            }
+        }
+        guard let icon = resolvedIconOverride else {
+            return .failure(iconMode == .sfSymbol ? .invalidSymbolName : .missingCustomImage)
+        }
+        return .success((target, icon))
+    }
+
     /// First problem that blocks saving, or `nil` when the draft is complete.
     @MainActor
     public var validationIssue: SlotDraftIssue? {
-        if resolvedTarget == nil {
-            switch kind {
-            case .application:
-                return .missingApplication
-            case .fileSystem:
-                return .missingFileSystemItem
-            case .url:
-                return urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .missingURL : .invalidURL
-            }
-        }
-        if resolvedIconOverride == nil {
-            return iconMode == .sfSymbol ? .invalidSymbolName : .missingCustomImage
+        if case .failure(let issue) = validatedComponents() {
+            return issue
         }
         return nil
     }
@@ -276,12 +285,7 @@ public struct SlotDraft: Identifiable, Equatable, Sendable {
     /// Builds the slot to save; throws the first `SlotDraftIssue` when the draft is incomplete.
     @MainActor
     public func makeSlot() throws -> LaunchSlot {
-        if let issue = validationIssue {
-            throw issue
-        }
-        guard let target = resolvedTarget, let icon = resolvedIconOverride else {
-            throw SlotDraftIssue.missingApplication
-        }
+        let (target, icon) = try validatedComponents().get()
         return LaunchSlot(
             id: id,
             displayName: resolvedDisplayName(for: target),
@@ -720,9 +724,7 @@ public final class SlotEditorViewModel {
     /// Scales the preview ring geometry so the whole ring fits `area`.
     public func fitPreview(in area: CGSize) {
         previewArea = area
-        guard area.width > 0, area.height > 0 else { return }
-        let fullSide = RingLayout(slotCount: store.slots.count, cardSize: store.preferences.cardSize).panelSide
-        previewModel.setViewportScale(min(area.width, area.height) / fullSide)
+        previewModel.fitViewport(in: area)
     }
 
     /// Expands the preview ring the first time a preview pane appears.
@@ -755,7 +757,7 @@ public final class SlotEditorViewModel {
         case .application(let path, _):
             let url = URL(fileURLWithPath: path)
             if FileManager.default.fileExists(atPath: path) {
-                return SlotStore.makeApplicationSlot(from: url).displayName
+                return SlotStore.applicationDisplayName(for: url)
             }
             return url.deletingPathExtension().lastPathComponent
         case .fileSystem(let path, _):
@@ -776,16 +778,12 @@ public final class SlotEditorViewModel {
             if let bundleIdentifier, !bundleIdentifier.isEmpty {
                 return "app:" + bundleIdentifier.lowercased()
             }
-            return "app:" + canonicalPath(path)
+            return "app:" + URL(fileURLWithPath: path).canonicalFilePath
         case .fileSystem(let path, _):
-            return "fs:" + canonicalPath(path)
+            return "fs:" + URL(fileURLWithPath: path).canonicalFilePath
         case .url(let urlString):
             return "url:" + urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-    }
-
-    private static func canonicalPath(_ path: String) -> String {
-        URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
     }
 
     /// Copies a custom icon picture into the OrbitHub support folder unless it already lives there.

@@ -226,12 +226,16 @@ struct CriticalShake: ViewModifier {
     let amplitude: CGFloat
 
     func body(content: Content) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isActive)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            content.offset(
-                x: isActive ? amplitude * CGFloat(sin(t * 2 * .pi * 18)) : 0,
-                y: isActive ? amplitude * 0.5 * CGFloat(cos(t * 2 * .pi * 23)) : 0
-            )
+        if isActive {
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
+                let t = context.date.timeIntervalSinceReferenceDate
+                content.offset(
+                    x: amplitude * CGFloat(sin(t * 2 * .pi * 18)),
+                    y: amplitude * 0.5 * CGFloat(cos(t * 2 * .pi * 23))
+                )
+            }
+        } else {
+            content
         }
     }
 }

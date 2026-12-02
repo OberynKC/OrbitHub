@@ -272,9 +272,7 @@ struct SlotRowView: View {
 
     private var targetDescription: String {
         switch slot.target {
-        case .application(let path, _):
-            return "\(slot.target.kind.localizedTitle)  \((path as NSString).abbreviatingWithTildeInPath)"
-        case .fileSystem(let path, _):
+        case .application(let path, _), .fileSystem(let path, _):
             return "\(slot.target.kind.localizedTitle)  \((path as NSString).abbreviatingWithTildeInPath)"
         case .url(let urlString):
             return "\(slot.target.kind.localizedTitle)  \(urlString)"
@@ -534,9 +532,7 @@ struct SlotEditorSheet: View {
             notes.append(L10n.tr("editor.url.saved_as_format", normalized))
         }
         if let url = URL(string: normalized), let appURL = NSWorkspace.shared.urlForApplication(toOpen: url) {
-            let appName = FileManager.default.displayName(atPath: appURL.path)
-            let trimmedName = appName.lowercased().hasSuffix(".app") ? String(appName.dropLast(4)) : appName
-            notes.append(L10n.tr("editor.url.opens_with_format", trimmedName))
+            notes.append(L10n.tr("editor.url.opens_with_format", SlotStore.applicationDisplayName(for: appURL)))
         }
         return notes.isEmpty ? nil : notes.joined(separator: "\n")
     }

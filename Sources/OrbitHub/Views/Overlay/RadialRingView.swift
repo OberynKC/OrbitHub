@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -10,6 +10,9 @@ struct RadialRingView: View {
     static let coordinateSpaceName = "OrbitHub.RadialRing"
 
     let viewModel: RadialRingViewModel
+    /// Enabled in standalone SwiftUI hosts; disabled in `OverlayPanelController` where AppKit's `.activeAlways`
+    /// tracking area and global mouse monitor own pointer hover.
+    var enablesSwiftUIHover: Bool = true
     /// Enabled in standalone SwiftUI hosts (such as the preview window); disabled in `OverlayPanelController`
     /// where the AppKit `NSDraggingDestination` container owns external file drops.
     var enablesSwiftUIFileDrop: Bool = true
@@ -55,14 +58,11 @@ struct RadialRingView: View {
         .contentShape(Rectangle())
         .coordinateSpace(.named(Self.coordinateSpaceName))
         .allowsHitTesting(viewModel.acceptsPointerInput)
-        .onContinuousHover(coordinateSpace: .named(Self.coordinateSpaceName)) { phase in
-            switch phase {
-            case .active(let location):
-                viewModel.updatePointer(offsetFromCenter: CGSize(width: location.x - center.x, height: location.y - center.y))
-            case .ended:
-                viewModel.pointerExited()
-            }
-        }
+        .modifier(ConditionalContinuousHoverModifier(
+            isEnabled: enablesSwiftUIHover,
+            viewModel: viewModel,
+            center: center
+        ))
         .modifier(ConditionalFileDropModifier(
             isEnabled: enablesSwiftUIFileDrop,
             viewModel: viewModel,
@@ -280,7 +280,30 @@ struct CenterCaptionCapsule: View {
     }
 }
 
-// MARK: - External File Drop
+// MARK: - Hover & External File Drop
+
+private struct ConditionalContinuousHoverModifier: ViewModifier {
+    let isEnabled: Bool
+    let viewModel: RadialRingViewModel
+    let center: CGPoint
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.onContinuousHover(coordinateSpace: .named(RadialRingView.coordinateSpaceName)) { phase in
+                switch phase {
+                case .active(let location):
+                    viewModel.updatePointer(
+                        offsetFromCenter: CGSize(width: location.x - center.x, height: location.y - center.y)
+                    )
+                case .ended:
+                    viewModel.pointerExited()
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
 
 private struct ConditionalFileDropModifier: ViewModifier {
     let isEnabled: Bool
@@ -327,12 +350,7 @@ struct RingFileDropDelegate: DropDelegate {
         let providers = info.itemProviders(for: [.fileURL])
         let model = viewModel
         Task { @MainActor in
-            var urls: [URL] = []
-            for provider in providers {
-                if let url = await Self.loadFileURL(from: provider) {
-                    urls.append(url)
-                }
-            }
+            let urls = await FileURLProviderLoader.loadFileURLs(from: providers)
             model.deliverDroppedFiles(urls)
         }
         return true
@@ -340,13 +358,5 @@ struct RingFileDropDelegate: DropDelegate {
 
     private func offset(of info: DropInfo) -> CGSize {
         CGSize(width: info.location.x - center.x, height: info.location.y - center.y)
-    }
-
-    private static func loadFileURL(from provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                continuation.resume(returning: url?.isFileURL == true ? url : nil)
-            }
-        }
     }
 }

@@ -1,10 +1,8 @@
 /* Application & Status Bar Menu */
 "app.name" = "OrbitHub";
-"menu.quick_launch" = "Quick Launch";
 "menu.open_ring" = "Open Radial Ring";
 "menu.open_ring_format" = "Open Radial Ring (%@)";
 "menu.trigger_active" = "Global Hotkeys Active";
-"menu.accessibility_needed" = "Accessibility Permission Required";
 "menu.grant_accessibility" = "Grant Accessibility Permission…";
 "menu.empty_slots" = "No Slots Configured";
 "menu.slot_count_format" = "%d Slots Active";

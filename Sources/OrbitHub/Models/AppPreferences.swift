@@ -71,10 +71,14 @@ public enum AppLanguage: String, Codable, CaseIterable, Equatable, Sendable {
 
 /// Centralized localization lookup supporting SPM tests, `swift run`, assembled `.app` bundles, and live language switching.
 public enum L10n {
-    private static let resourceBundleName = "OrbitHub_OrbitHub.bundle"
-    private static let languageLock = OSAllocatedUnfairLock<AppLanguage>(initialState: .system)
+    private struct LanguageState: Sendable {
+        var preference: AppLanguage
+        var resolved: ResolvedAppLanguage
+    }
 
-    public static var bundle: Bundle {
+    private static let resourceBundleName = "OrbitHub_OrbitHub.bundle"
+
+    public static let bundle: Bundle = {
         if let resourceURL = Bundle.main.resourceURL?.appendingPathComponent(resourceBundleName),
            let appResourceBundle = Bundle(url: resourceURL) {
             return appResourceBundle
@@ -84,7 +88,20 @@ public enum L10n {
             return siblingBundle
         }
         return Bundle.module
-    }
+    }()
+
+    private static let localizedBundles: [String: Bundle] = {
+        var table: [String: Bundle] = [:]
+        for language in ResolvedAppLanguage.allCases {
+            let id = language.localeIdentifier
+            table[id] = resolveLocalizedBundle(for: id)
+        }
+        return table
+    }()
+
+    private static let languageLock = OSAllocatedUnfairLock<LanguageState>(
+        initialState: LanguageState(preference: .system, resolved: AppLanguage.system.resolved())
+    )
 
     /// Reads the macOS global preferred languages (unaffected by this app's own `AppleLanguages` override).
     public static func systemPreferredLanguages() -> [String] {
@@ -97,21 +114,25 @@ public enum L10n {
     }
 
     public static var currentLanguage: AppLanguage {
-        languageLock.withLock { $0 }
+        languageLock.withLock { $0.preference }
     }
 
     public static var resolvedLanguage: ResolvedAppLanguage {
-        currentLanguage.resolved()
+        languageLock.withLock { $0.resolved }
     }
 
     public static func setCurrentLanguage(_ language: AppLanguage) {
-        languageLock.withLock { $0 = language }
+        let resolved = language.resolved()
+        languageLock.withLock { state in
+            state.preference = language
+            state.resolved = resolved
+        }
     }
 
     /// Resolves a localized string key from `Localizable.strings`, optionally pinned to a specific locale (`"en"`, `"zh-Hans"`).
     public static func tr(_ key: String, localeIdentifier: String? = nil, _ arguments: CVarArg...) -> String {
         let effectiveLocale = localeIdentifier ?? resolvedLanguage.localeIdentifier
-        let targetBundle = localizedBundle(for: effectiveLocale)
+        let targetBundle = localizedBundles[effectiveLocale] ?? resolveLocalizedBundle(for: effectiveLocale)
 
         let format = targetBundle.localizedString(forKey: key, value: key, table: "Localizable")
         guard !arguments.isEmpty else {
@@ -120,7 +141,7 @@ public enum L10n {
         return String(format: format, locale: Locale(identifier: effectiveLocale), arguments: arguments)
     }
 
-    private static func localizedBundle(for localeIdentifier: String) -> Bundle {
+    private static func resolveLocalizedBundle(for localeIdentifier: String) -> Bundle {
         if let lprojPath = bundle.path(forResource: localeIdentifier, ofType: "lproj"),
            let localized = Bundle(path: lprojPath) {
             return localized
@@ -297,34 +318,42 @@ public struct KeyShortcut: Codable, Hashable, Sendable {
         keyLabels[keyCode] ?? "Key(\(keyCode))"
     }
 
-    /// Function keys F1–F20, which may be used as a toggle shortcut without a modifier.
-    public static let functionKeyCodes: Set<UInt16> = [
-        122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90
-    ]
-
-    private static let keyLabels: [UInt16: String] = [
-        // Letters
+    /// ANSI virtual key codes for letters A–Z, shared with `RingKeyboardParser`.
+    static let letterLabels: [UInt16: String] = [
         0: "A", 11: "B", 8: "C", 2: "D", 14: "E", 3: "F", 5: "G", 4: "H", 34: "I", 38: "J", 40: "K",
         37: "L", 46: "M", 45: "N", 31: "O", 35: "P", 12: "Q", 15: "R", 1: "S", 17: "T", 32: "U",
-        9: "V", 13: "W", 7: "X", 16: "Y", 6: "Z",
-        // Digits
-        29: "0", 18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9",
-        // Punctuation
-        10: "§", 24: "=", 27: "-", 30: "]", 33: "[", 39: "'", 41: ";", 42: "\\", 43: ",", 44: "/",
-        47: ".", 50: "`",
-        // Keypad
-        65: "Keypad .", 67: "Keypad *", 69: "Keypad +", 71: "⌧", 75: "Keypad /", 76: "⌤", 78: "Keypad -",
-        81: "Keypad =", 82: "Keypad 0", 83: "Keypad 1", 84: "Keypad 2", 85: "Keypad 3", 86: "Keypad 4",
-        87: "Keypad 5", 88: "Keypad 6", 89: "Keypad 7", 91: "Keypad 8", 92: "Keypad 9",
-        // Control keys
-        49: "Space", 36: "↩", 48: "⇥", 51: "⌫", 53: "⎋", 117: "⌦", 114: "Help",
-        115: "↖", 119: "↘", 116: "⇞", 121: "⇟",
-        123: "←", 124: "→", 125: "↓", 126: "↑",
-        // Function keys
+        9: "V", 13: "W", 7: "X", 16: "Y", 6: "Z"
+    ]
+
+    private static let functionKeyLabels: [UInt16: String] = [
         122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8",
         101: "F9", 109: "F10", 103: "F11", 111: "F12", 105: "F13", 107: "F14", 113: "F15",
         106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20"
     ]
+
+    /// Function keys F1–F20, which may be used as a toggle shortcut without a modifier.
+    public static let functionKeyCodes: Set<UInt16> = Set(functionKeyLabels.keys)
+
+    private static let keyLabels: [UInt16: String] = {
+        var labels: [UInt16: String] = [
+            // Digits
+            29: "0", 18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9",
+            // Punctuation
+            10: "§", 24: "=", 27: "-", 30: "]", 33: "[", 39: "'", 41: ";", 42: "\\", 43: ",", 44: "/",
+            47: ".", 50: "`",
+            // Keypad
+            65: "Keypad .", 67: "Keypad *", 69: "Keypad +", 71: "⌧", 75: "Keypad /", 76: "⌤", 78: "Keypad -",
+            81: "Keypad =", 82: "Keypad 0", 83: "Keypad 1", 84: "Keypad 2", 85: "Keypad 3", 86: "Keypad 4",
+            87: "Keypad 5", 88: "Keypad 6", 89: "Keypad 7", 91: "Keypad 8", 92: "Keypad 9",
+            // Control keys
+            49: "Space", 36: "↩", 48: "⇥", 51: "⌫", 53: "⎋", 117: "⌦", 114: "Help",
+            115: "↖", 119: "↘", 116: "⇞", 121: "⇟",
+            123: "←", 124: "→", 125: "↓", 126: "↑"
+        ]
+        labels.merge(letterLabels) { current, _ in current }
+        labels.merge(functionKeyLabels) { current, _ in current }
+        return labels
+    }()
 }
 
 /// Four sector-card surface material styles defined in DESIGN.md §2.2.3.
@@ -497,7 +526,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         min(max(value, holdThresholdRange.lowerBound), holdThresholdRange.upperBound)
     }
 
-    private static func clampAnimationSpeed(_ value: Double) -> Double {
+    static func clampAnimationSpeed(_ value: Double) -> Double {
         guard value.isFinite else { return 1.0 }
         return min(max(value, animationSpeedRange.lowerBound), animationSpeedRange.upperBound)
     }

@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import Observation
 import SwiftUI
@@ -22,9 +21,7 @@ public struct RingAnimationTiming: Equatable, Sendable {
     public let speedMultiplier: Double
 
     public init(speedMultiplier: Double = 1.0) {
-        let range = AppPreferences.animationSpeedRange
-        let value = speedMultiplier.isFinite ? speedMultiplier : 1.0
-        self.speedMultiplier = min(max(value, range.lowerBound), range.upperBound)
+        self.speedMultiplier = AppPreferences.clampAnimationSpeed(speedMultiplier)
     }
 
     public var staggerInterval: TimeInterval { Self.baseStaggerInterval / speedMultiplier }
@@ -149,6 +146,13 @@ public final class RadialRingViewModel {
         guard abs(clamped - viewportScale) > 0.001 else { return }
         viewportScale = clamped
         rebuildLayout()
+    }
+
+    /// Scales the ring geometry so the full ring panel fits inside `area`.
+    public func fitViewport(in area: CGSize) {
+        guard area.width > 0, area.height > 0 else { return }
+        let fullSide = RingLayout.panelSide(slotCount: slots.count, cardScale: preferences.cardSize.scaleFactor)
+        setViewportScale(min(area.width, area.height) / fullSide)
     }
 
     private func rebuildLayout() {
@@ -278,6 +282,10 @@ public final class RadialRingViewModel {
         }
 
         phaseTask?.cancel()
+        dissolveTask?.cancel()
+        dissolveTask = nil
+        dissolveEffect = nil
+        hiddenSlotID = nil
         if interaction.activeCardDrag != nil {
             withAnimation(timing.springBackAnimation) {
                 _ = interaction.endCardDrag(releasedDistanceFromCenter: .infinity)
@@ -310,29 +318,36 @@ public final class RadialRingViewModel {
     /// Updates hover from a pointer position relative to the ring center, with safe-cancel zones and a selection tick.
     public func updatePointer(offsetFromCenter offset: CGSize) {
         guard acceptsPointerInput else { return }
-        let previous = interaction.hoveredSlotID
         let candidate = layout.slotIndex(atOffset: offset).flatMap { index in
             slots.indices.contains(index) ? slots[index].id : nil
         }
-        interaction.updatePointerHover(
+        var next = interaction
+        next.updatePointerHover(
             candidateSlotID: candidate,
             distanceFromCenter: hypot(offset.width, offset.height),
             outerCancelRadius: layout.outerHoverRadius
         )
-        if let current = interaction.hoveredSlotID, current != previous {
+        guard next != interaction else { return }
+        let previous = interaction.hoveredSlotID
+        interaction = next
+        if let current = next.hoveredSlotID, current != previous {
             haptics.perform(.selectionTick)
         }
     }
 
     public func pointerExited() {
         guard acceptsPointerInput else { return }
-        interaction.updatePointerHover(
+        var next = interaction
+        next.updatePointerHover(
             candidateSlotID: nil,
             distanceFromCenter: .infinity,
             outerCancelRadius: layout.outerHoverRadius
         )
-        if restingHighlightSlotID != nil {
-            highlightSlot(restingHighlightSlotID)
+        if let restingID = restingHighlightSlotID, slots.contains(where: { $0.id == restingID }) {
+            next.selectSlotByKeyboard(restingID)
+        }
+        if next != interaction {
+            interaction = next
         }
     }
 
@@ -341,7 +356,11 @@ public final class RadialRingViewModel {
     public func highlightSlot(_ slotID: UUID?) {
         guard cardsAreExtended else { return }
         let validID = slotID.flatMap { id in slots.contains { $0.id == id } ? id : nil }
-        interaction.selectSlotByKeyboard(validID)
+        var next = interaction
+        next.selectSlotByKeyboard(validID)
+        if next != interaction {
+            interaction = next
+        }
     }
 
     /// Slot whose card lies under `offset` (between the `< 60pt` center zone and the outer ring), if any.
@@ -496,10 +515,12 @@ public final class RadialRingViewModel {
               hiddenSlotID != slotID,
               let index = slots.firstIndex(where: { $0.id == slotID }) else { return }
 
-        if interaction.activeCardDrag == nil {
-            interaction.beginCardDrag(slotID: slotID, isRunningApplication: isRunning(slots[index]))
+        let startedNewDrag = (interaction.activeCardDrag == nil)
+        var next = interaction
+        if startedNewDrag {
+            next.beginCardDrag(slotID: slotID, isRunningApplication: isRunning(slots[index]))
         }
-        guard let drag = interaction.activeCardDrag, drag.slotID == slotID else { return }
+        guard let drag = next.activeCardDrag, drag.slotID == slotID else { return }
 
         let damped = RadialDragDamping.apply(
             translation: translation,
@@ -507,10 +528,12 @@ public final class RadialRingViewModel {
             layout: layout,
             allowsInwardTravel: drag.isRunningApplication
         )
-        let result = interaction.updateCardDrag(
+        let result = next.updateCardDrag(
             translation: damped,
             cardDistanceFromRingCenter: cardDistanceFromCenter(index: index, offset: damped)
         )
+        guard startedNewDrag || result.didUpdateOffset || result.didCrossCriticalBoundary else { return }
+        interaction = next
         if result.didCrossCriticalBoundary,
            case .appQuitVortex(_, true) = interaction.centerHubState {
             haptics.perform(.criticalZoneEntry)
@@ -586,11 +609,19 @@ public final class RadialRingViewModel {
     }
 
     public func updateExternalFileDrag(offsetFromCenter offset: CGSize) {
-        interaction.updateExternalFileDrag(isDraggingFiles: true, distanceFromCenter: hypot(offset.width, offset.height))
+        var next = interaction
+        next.updateExternalFileDrag(isDraggingFiles: true, distanceFromCenter: hypot(offset.width, offset.height))
+        if next != interaction {
+            interaction = next
+        }
     }
 
     public func endExternalFileDrag() {
-        interaction.updateExternalFileDrag(isDraggingFiles: false)
+        var next = interaction
+        next.updateExternalFileDrag(isDraggingFiles: false)
+        if next != interaction {
+            interaction = next
+        }
     }
 
     public func deliverDroppedFiles(_ urls: [URL]) {

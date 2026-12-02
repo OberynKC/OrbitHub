@@ -150,24 +150,20 @@ private final class MockLaunchWorkspace: LaunchWorkspaceManaging {
 @Suite("Localization & Models")
 struct ModelsAndLocalizationTests {
     @Test("Bilingual strings exist in both English and Simplified Chinese")
-    func bilingualLocalizationLookup() {
-        let keys = [
-            "app.name",
-            "menu.settings",
-            "menu.quit",
-            "target.kind.application",
-            "material.translucentGlass",
-            "size.medium"
-        ]
+    func bilingualLocalizationLookup() throws {
+        let enPath = try #require(L10n.bundle.path(forResource: "Localizable", ofType: "strings", inDirectory: "en.lproj"))
+        let zhPath = try #require(L10n.bundle.path(forResource: "Localizable", ofType: "strings", inDirectory: "zh-Hans.lproj"))
+        let enTable = try #require(NSDictionary(contentsOfFile: enPath) as? [String: String])
+        let zhTable = try #require(NSDictionary(contentsOfFile: zhPath) as? [String: String])
 
-        for key in keys {
-            let enValue = L10n.tr(key, localeIdentifier: "en")
-            let zhValue = L10n.tr(key, localeIdentifier: "zh-Hans")
-            #expect(enValue != key)
-            #expect(zhValue != key)
+        #expect(!enTable.isEmpty)
+        #expect(Set(enTable.keys) == Set(zhTable.keys))
+        for (key, enValue) in enTable {
+            let zhValue = zhTable[key] ?? ""
             #expect(!enValue.isEmpty)
             #expect(!zhValue.isEmpty)
         }
+
         #expect(L10n.tr("material.pureLight", localeIdentifier: "en") == "Pure Light")
         #expect(L10n.tr("material.pureLight", localeIdentifier: "zh-Hans") == "纯净浅白")
     }
@@ -1353,6 +1349,7 @@ struct OverlayInteractionTests {
             airDropService: airDropService,
             haptics: HapticService(performer: MockHapticPerformer())
         )
+        defer { controller.dismiss(restorePreviousApplication: false) }
 
         var visibilityHistory: [(Bool, InvocationMode?)] = []
         controller.onVisibilityChanged = { isOpen, mode in
@@ -1407,7 +1404,6 @@ struct OverlayInteractionTests {
             "menu.open_ring",
             "menu.open_ring_format",
             "menu.trigger_active",
-            "menu.accessibility_needed",
             "menu.grant_accessibility"
         ]
         for key in keys {

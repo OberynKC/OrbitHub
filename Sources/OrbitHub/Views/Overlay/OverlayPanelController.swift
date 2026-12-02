@@ -62,10 +62,7 @@ public enum OverlayPanelGeometry {
 
     /// Converts an AppKit y-up global screen point (`NSEvent.mouseLocation`) into a y-down offset from the panel center.
     public static func ringOffsetFromScreenPoint(_ screenPoint: CGPoint, panelFrame: CGRect) -> CGSize {
-        CGSize(
-            width: screenPoint.x - panelFrame.midX,
-            height: panelFrame.midY - screenPoint.y
-        )
+        ringOffsetFromAppKitPoint(screenPoint, viewBounds: panelFrame)
     }
 }
 
@@ -74,7 +71,6 @@ public enum OverlayPanelGeometry {
 /// Transparent, non-activating `NSPanel` configured to float across all macOS Spaces and full-screen apps.
 final class OverlayPanel: NSPanel {
     var onCancelOperation: (() -> Void)?
-    var onKeyDown: ((NSEvent) -> Bool)?
 
     init(contentRect: NSRect) {
         super.init(
@@ -104,13 +100,6 @@ final class OverlayPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) {
         onCancelOperation?()
     }
-
-    override func keyDown(with event: NSEvent) {
-        if onKeyDown?(event) == true {
-            return
-        }
-        super.keyDown(with: event)
-    }
 }
 
 // MARK: - AppKit Dragging Destination & Hover Tracking Container
@@ -123,12 +112,15 @@ final class OverlayDropContainerView: NSView {
     private let airDropService: AirDropService
     private let hostingView: NSHostingView<RadialRingView>
     private var trackingArea: NSTrackingArea?
+    private var cachedDragSequenceNumber: Int?
+    private var cachedDragHasValidFiles = false
 
     init(viewModel: RadialRingViewModel, airDropService: AirDropService) {
         self.viewModel = viewModel
         self.airDropService = airDropService
         self.hostingView = NSHostingView(rootView: RadialRingView(
             viewModel: viewModel,
+            enablesSwiftUIHover: false,
             enablesSwiftUIFileDrop: false
         ))
 
@@ -183,8 +175,7 @@ final class OverlayDropContainerView: NSView {
     // MARK: NSDraggingDestination
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let urls = airDropService.extractFileURLs(from: sender.draggingPasteboard)
-        guard !urls.isEmpty else { return [] }
+        guard hasValidDraggedFiles(for: sender) else { return [] }
         let offset = dragOffset(for: sender)
         viewModel.updateExternalFileDrag(offsetFromCenter: offset)
         // Return `.copy` on enter so AppKit continues delivering `draggingUpdated` as the cursor approaches center.
@@ -192,8 +183,7 @@ final class OverlayDropContainerView: NSView {
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let urls = airDropService.extractFileURLs(from: sender.draggingPasteboard)
-        guard !urls.isEmpty else {
+        guard hasValidDraggedFiles(for: sender) else {
             viewModel.endExternalFileDrag()
             return []
         }
@@ -203,16 +193,17 @@ final class OverlayDropContainerView: NSView {
     }
 
     override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        resetCachedDragState()
         viewModel.endExternalFileDrag()
     }
 
     override func draggingEnded(_ sender: any NSDraggingInfo) {
+        resetCachedDragState()
         viewModel.endExternalFileDrag()
     }
 
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        let urls = airDropService.extractFileURLs(from: sender.draggingPasteboard)
-        guard !urls.isEmpty else { return false }
+        guard hasValidDraggedFiles(for: sender) else { return false }
         return viewModel.isInsideAirDropZone(offsetFromCenter: dragOffset(for: sender))
     }
 
@@ -220,11 +211,26 @@ final class OverlayDropContainerView: NSView {
         let offset = dragOffset(for: sender)
         let urls = airDropService.extractFileURLs(from: sender.draggingPasteboard)
         let isInside = viewModel.isInsideAirDropZone(offsetFromCenter: offset)
+        resetCachedDragState()
         viewModel.endExternalFileDrag()
 
         guard isInside, !urls.isEmpty else { return false }
         viewModel.deliverDroppedFiles(urls)
         return true
+    }
+
+    private func hasValidDraggedFiles(for sender: any NSDraggingInfo) -> Bool {
+        let sequence = sender.draggingSequenceNumber
+        if cachedDragSequenceNumber != sequence {
+            cachedDragSequenceNumber = sequence
+            cachedDragHasValidFiles = !airDropService.extractFileURLs(from: sender.draggingPasteboard).isEmpty
+        }
+        return cachedDragHasValidFiles
+    }
+
+    private func resetCachedDragState() {
+        cachedDragSequenceNumber = nil
+        cachedDragHasValidFiles = false
     }
 
     private func dragOffset(for sender: any NSDraggingInfo) -> CGSize {
@@ -306,7 +312,10 @@ public final class OverlayPanelController {
         let targetScreen = Self.screen(containing: cursorLocation) ?? NSScreen.main ?? NSScreen.screens.first
         let visibleFrame = targetScreen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
 
-        let fullSide = RingLayout(slotCount: viewModel.slots.count, cardSize: viewModel.preferences.cardSize).panelSide
+        let fullSide = RingLayout.panelSide(
+            slotCount: viewModel.slots.count,
+            cardScale: viewModel.preferences.cardSize.scaleFactor
+        )
         let scale = OverlayPanelGeometry.viewportScale(fullPanelSide: fullSide, screenFrame: visibleFrame)
         viewModel.setViewportScale(scale)
 
@@ -409,10 +418,6 @@ public final class OverlayPanelController {
         panel.onCancelOperation = { [weak self] in
             self?.dismiss(restorePreviousApplication: true)
         }
-
-        panel.onKeyDown = { [weak self] event in
-            self?.handlePanelKeyDown(event) ?? false
-        }
     }
 
     private func launchAndDismiss(_ slot: LaunchSlot) {
@@ -476,7 +481,7 @@ public final class OverlayPanelController {
         removeOpenMonitors()
 
         globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self, self.isVisible else { return }
                 let offset = OverlayPanelGeometry.ringOffsetFromScreenPoint(
                     NSEvent.mouseLocation,
@@ -487,7 +492,7 @@ public final class OverlayPanelController {
         }
 
         globalMouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self, self.isVisible else { return }
                 if !self.panel.frame.contains(NSEvent.mouseLocation) {
                     // User clicked outside the overlay onto another window; dismiss without stealing focus back.
