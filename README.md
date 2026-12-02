@@ -41,7 +41,7 @@
 
 ### Homebrew Tap (Recommended for Ad-hoc Community Builds)
 ```bash
-brew tap <your-github-username>/orbithub https://github.com/<your-github-username>/OrbitHub
+brew tap OberynKC/orbithub https://github.com/OberynKC/OrbitHub
 brew install --cask orbithub
 ```
 [`Casks/orbithub.rb`](Casks/orbithub.rb) automatically clears `com.apple.quarantine` after staging (on Homebrew 4.x/5.x you can also pass `--no-quarantine`). Maintainers running a standalone `homebrew-tap` repository can copy the release-rendered `orbithub.rb` asset (with `version` and `sha256` populated) into `Casks/orbithub.rb`.

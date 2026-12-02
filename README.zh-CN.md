@@ -41,7 +41,7 @@
 
 ### Homebrew Tap 安装（推荐）
 ```bash
-brew tap <your-github-username>/orbithub https://github.com/<your-github-username>/OrbitHub
+brew tap OberynKC/orbithub https://github.com/OberynKC/OrbitHub
 brew install --cask orbithub
 ```
 仓库内置的 [`Casks/orbithub.rb`](Casks/orbithub.rb) 会在安装阶段自动清理 `com.apple.quarantine` 隔离属性（使用 Homebrew 4.x/5.x 时亦可附加 `--no-quarantine` 参数）。若维护独立的 `homebrew-tap` 仓库，可直接将每次发布自动渲染的 `orbithub.rb`（已填入实际版本号与 SHA-256）复制至该仓库的 `Casks/orbithub.rb`。

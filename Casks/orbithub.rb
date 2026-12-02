@@ -3,7 +3,7 @@
 #
 # Usage options:
 #   1. Direct repository tap:
-#        brew tap YOUR_GITHUB_USERNAME/orbithub https://github.com/YOUR_GITHUB_USERNAME/OrbitHub
+#        brew tap OberynKC/orbithub https://github.com/OberynKC/OrbitHub
 #        brew install --cask orbithub
 #        (On Homebrew 4.x/5.x you may also pass `--no-quarantine`.)
 #   2. Dedicated `homebrew-tap` repository:
@@ -14,10 +14,10 @@ cask "orbithub" do
   version "0.1.0"
   sha256 :no_check
 
-  url "https://github.com/YOUR_GITHUB_USERNAME/OrbitHub/releases/download/v#{version}/OrbitHub.dmg"
+  url "https://github.com/OberynKC/OrbitHub/releases/download/v#{version}/OrbitHub.dmg"
   name "OrbitHub"
   desc "Native gesture-driven radial launcher built for muscle memory"
-  homepage "https://github.com/YOUR_GITHUB_USERNAME/OrbitHub"
+  homepage "https://github.com/OberynKC/OrbitHub"
 
   livecheck do
     url :url

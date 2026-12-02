@@ -74,7 +74,7 @@ require_tool() {
     command -v "$1" >/dev/null 2>&1 || fail "required tool not found: $1 (install the Command Line Tools with: xcode-select --install)"
 }
 
-for tool in hdiutil codesign lipo plutil ditto xattr shasum sed awk; do
+for tool in hdiutil codesign lipo plutil ditto shasum sed awk; do
     require_tool "$tool"
 done
 
@@ -269,7 +269,7 @@ resolve_repo_slug() {
             return
         fi
     fi
-    printf '%s' "YOUR_GITHUB_USERNAME/OrbitHub"
+    printf '%s' "OberynKC/OrbitHub"
 }
 
 CASK_OUTPUT_NOTE="not rendered"
@@ -279,8 +279,8 @@ if [[ "$RENDER_CASK" == "1" && -f "$CASK_TEMPLATE" ]]; then
     sed \
         -e "s|version \"[^\"]*\"|version \"$SHORT_VERSION\"|" \
         -e "s|sha256 :no_check|sha256 \"$SHA256\"|" \
-        -e "s|YOUR_GITHUB_USERNAME/OrbitHub|$REPO_SLUG|g" \
-        -e "s|YOUR_GITHUB_USERNAME/orbithub|$REPO_OWNER/orbithub|g" \
+        -e "s|OberynKC/OrbitHub|$REPO_SLUG|g" \
+        -e "s|OberynKC/orbithub|$REPO_OWNER/orbithub|g" \
         -e "s|/OrbitHub\\.dmg\"|/$DMG_NAME\"|" \
         "$CASK_TEMPLATE" > "$RENDERED_CASK_PATH"
     CASK_OUTPUT_NOTE="$RENDERED_CASK_PATH"
