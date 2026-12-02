@@ -157,6 +157,8 @@ OrbitHub/
 ├── scripts/
 │   ├── build_app.sh                 # 编译并组装 OrbitHub.app（含生成 .icns 图标与 Ad-hoc / Developer ID 签名）
 │   └── build_dmg.sh                 # 将 OrbitHub.app 打包为通用架构 DMG 安装镜像（预留可选 Apple 公证）
+├── Casks/
+│   └── orbithub.rb                  # Homebrew Tap Cask 模板（安装后自动清理隔离属性）
 └── .github/
     ├── ISSUE_TEMPLATE/
     │   ├── bug_report.yml

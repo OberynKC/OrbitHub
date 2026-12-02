@@ -29,6 +29,9 @@ swift test
 
 # Build release .app bundle locally
 ./scripts/build_app.sh
+
+# Package universal DMG installer locally
+./scripts/build_dmg.sh
 ```
 
 ## 4. Coding & Clean-Room Guidelines / 编码与合规规范

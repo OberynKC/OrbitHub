@@ -6,7 +6,7 @@
 
 - [ ] `swift build` succeeds without warnings
 - [ ] `swift test` passes all unit tests
-- [ ] `./scripts/build_app.sh` builds a working `OrbitHub.app` (if UI/packaging changed)
+- [ ] `./scripts/build_app.sh` (or `./scripts/build_dmg.sh`) builds a working bundle/installer (if UI/packaging changed)
 - [ ] Both English (`en`) and Simplified Chinese (`zh-Hans`) strings updated (if UI text changed)
 
 ## License Confirmation / 许可确认

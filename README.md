@@ -13,7 +13,7 @@
 **OrbitHub** is a lightweight menu bar companion for macOS that summons a customizable radial ring of your favorite apps, folders, and URLs right at your cursor. Everything runs locally on your Mac with zero external dependencies and zero network telemetry.
 
 > [!NOTE]
-> **Project Status**: Active initial development (`v0.1.0` in preparation). Full product specifications and system architecture are documented in [docs/DESIGN.md](docs/DESIGN.md).
+> **Project Status**: `v0.1.0` feature-complete with Universal DMG packaging, Homebrew Cask template, and automated CI/Release workflows. Full product specifications and system architecture are documented in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Key Features
 
@@ -37,12 +37,14 @@
 - **macOS 14.6 (Sonoma)** or later (Universal Binary: Apple Silicon & Intel).
 - **Accessibility Permission** (`System Settings -> Privacy & Security -> Accessibility`) for global hotkey and modifier gesture detection.
 
-## Installation (Upcoming Releases)
+## Installation
 
-### Homebrew Tap (Recommended for Unsigned/Ad-hoc Builds)
+### Homebrew Tap (Recommended for Ad-hoc Community Builds)
 ```bash
-brew install --cask --no-quarantine <your-github-username>/tap/orbithub
+brew tap <your-github-username>/orbithub https://github.com/<your-github-username>/OrbitHub
+brew install --cask orbithub
 ```
+[`Casks/orbithub.rb`](Casks/orbithub.rb) automatically clears `com.apple.quarantine` after staging (on Homebrew 4.x/5.x you can also pass `--no-quarantine`). Maintainers running a standalone `homebrew-tap` repository can copy the release-rendered `orbithub.rb` asset (with `version` and `sha256` populated) into `Casks/orbithub.rb`.
 
 ### Manual DMG Download
 1. Download the latest `OrbitHub.dmg` from **Releases** and drag `OrbitHub.app` to `/Applications`.
@@ -61,20 +63,24 @@ OrbitHub uses Swift Package Manager (`Package.swift`) paired with shell packagin
 swift build
 swift test
 
-# Assemble signed OrbitHub.app bundle
+# Assemble signed OrbitHub.app bundle (native architecture by default)
 ./scripts/build_app.sh
 
-# Package universal DMG installer
+# Package Universal (arm64 + x86_64) DMG installer + SHA-256 + rendered Homebrew Cask
 ./scripts/build_dmg.sh
 ```
 
-`build_app.sh` writes `build/OrbitHub.app` and signs it ad-hoc by default. Optional environment variables:
+`build_app.sh` writes `build/OrbitHub.app`, while `build_dmg.sh` builds a Universal (`arm64` + `x86_64`) `OrbitHub.app` by default and writes `build/OrbitHub.dmg`, `build/OrbitHub.dmg.sha256`, and `build/orbithub.rb`. Optional environment variables:
 
 | Variable | Effect |
 | :--- | :--- |
-| `UNIVERSAL=1` | Builds `arm64` and `x86_64` and merges them into one universal binary |
+| `UNIVERSAL=1` / `UNIVERSAL=0` | Controls universal (`arm64` + `x86_64`) vs. single-architecture compilation (`0` default in `build_app.sh`, `1` default in `build_dmg.sh`) |
+| `SKIP_BUILD=1` | Packages an existing `build/OrbitHub.app` into `OrbitHub.dmg` without recompiling (`build_dmg.sh`) |
 | `CONFIGURATION=debug` | Debug build instead of release |
-| `CODESIGN_IDENTITY="Developer ID Application: …"` | Signs with a Developer ID certificate and the hardened runtime |
+| `CODESIGN_IDENTITY="Developer ID Application: …"` | Signs `.app` (hardened runtime) and `.dmg` with a Developer ID certificate |
+| `APPLE_TEAM_ID` | Apple Developer Team ID; auto-selects matching `Developer ID Application` identity when `CODESIGN_IDENTITY` is unset, and supplies `--team-id` for notarization |
+| `NOTARY_PROFILE` | Keychain profile name for `xcrun notarytool` submission and `stapler` ticket stapling (`build_dmg.sh`) |
+| `APPLE_ID` / `APPLE_APP_PASSWORD` | Headless CI notarization alternative to `NOTARY_PROFILE` when paired with `APPLE_TEAM_ID` (`build_dmg.sh`) |
 | `VERSION` / `BUILD_NUMBER` | Overrides `CFBundleShortVersionString` / `CFBundleVersion` from `Config/Info.plist` |
 
 An ad-hoc signature changes with every build, so macOS asks for Accessibility permission again after each rebuild.

@@ -13,7 +13,7 @@
 **OrbitHub** 是一款轻量的 macOS 菜单栏常驻启动工具：在鼠标光标处一键呼出由常用应用、本地目录与自定义链接组成的精致扇叶圆环，依靠固定方位形成稳定的手势肌肉记忆。全部配置与运行数据均在本地处理，零第三方库依赖，无任何联网遥测。
 
 > [!NOTE]
-> **当前进度**：项目已完成产品规格与系统架构定稿，正处于 `v0.1.0` 初始开发阶段。完整功能定义与模块规划请参阅 [docs/DESIGN.md](docs/DESIGN.md)。
+> **当前进度**：项目已完成 `v0.1.0` 核心功能实现、通用架构 DMG 打包脚本、Homebrew Cask 模板与自动化 CI/Release 流水线。完整功能定义与模块规划请参阅 [docs/DESIGN.md](docs/DESIGN.md)。
 
 ## 核心特性
 
@@ -37,12 +37,14 @@
 - **macOS 14.6 (Sonoma)** 或更高版本（支持 Apple Silicon 与 Intel 通用架构）。
 - 需在「系统设置 -> 隐私与安全性 -> 辅助功能」中授予权限，用于监听全局唤起热键。
 
-## 安装说明（首个发行版准备中）
+## 安装说明
 
 ### Homebrew Tap 安装（推荐）
 ```bash
-brew install --cask --no-quarantine <your-github-username>/tap/orbithub
+brew tap <your-github-username>/orbithub https://github.com/<your-github-username>/OrbitHub
+brew install --cask orbithub
 ```
+仓库内置的 [`Casks/orbithub.rb`](Casks/orbithub.rb) 会在安装阶段自动清理 `com.apple.quarantine` 隔离属性（使用 Homebrew 4.x/5.x 时亦可附加 `--no-quarantine` 参数）。若维护独立的 `homebrew-tap` 仓库，可直接将每次发布自动渲染的 `orbithub.rb`（已填入实际版本号与 SHA-256）复制至该仓库的 `Casks/orbithub.rb`。
 
 ### 手动下载 DMG 安装
 1. 从 **Releases** 页面下载最新 `OrbitHub.dmg`，将 `OrbitHub.app` 拖入 `/Applications`。
@@ -61,20 +63,24 @@ brew install --cask --no-quarantine <your-github-username>/tap/orbithub
 swift build
 swift test
 
-# 组装并本地签名生成 OrbitHub.app
+# 组装并本地签名生成 OrbitHub.app（默认当前架构）
 ./scripts/build_app.sh
 
-# 制作通用架构 DMG 安装镜像
+# 制作通用架构（arm64 + x86_64）DMG 安装镜像、SHA-256 校验文件与渲染后的 Homebrew Cask
 ./scripts/build_dmg.sh
 ```
 
-`build_app.sh` 默认输出 `build/OrbitHub.app` 并进行 Ad-hoc 签名，可通过以下环境变量调整：
+`build_app.sh` 默认输出 `build/OrbitHub.app`；`build_dmg.sh` 默认构建通用架构 `OrbitHub.app` 并生成 `build/OrbitHub.dmg`、`build/OrbitHub.dmg.sha256` 与 `build/orbithub.rb`。可通过以下环境变量调整：
 
 | 变量 | 作用 |
 | :--- | :--- |
-| `UNIVERSAL=1` | 分别编译 `arm64` 与 `x86_64` 并合并为通用二进制 |
+| `UNIVERSAL=1` / `UNIVERSAL=0` | 控制通用架构（`arm64` + `x86_64`）或单架构编译（`build_app.sh` 默认为 `0`，`build_dmg.sh` 默认为 `1`） |
+| `SKIP_BUILD=1` | 直接复用已有的 `build/OrbitHub.app` 封装 DMG，跳过重新编译（`build_dmg.sh`） |
 | `CONFIGURATION=debug` | 以 Debug 配置编译（默认 Release） |
-| `CODESIGN_IDENTITY="Developer ID Application: …"` | 使用 Developer ID 证书并启用强化运行时签名 |
+| `CODESIGN_IDENTITY="Developer ID Application: …"` | 使用 Developer ID 证书对 `.app`（启用强化运行时）及 `.dmg` 进行签名 |
+| `APPLE_TEAM_ID` | Apple 开发者团队 ID；未指定 `CODESIGN_IDENTITY` 时自动匹配钥匙串中的 Developer ID 证书，并用于公证 `--team-id` |
+| `NOTARY_PROFILE` | `xcrun notarytool` 钥匙串凭据配置名，启用后自动提交 Apple 公证并执行 `stapler` 票据装订（`build_dmg.sh`） |
+| `APPLE_ID` / `APPLE_APP_PASSWORD` | 无界面 CI 环境下的公证凭据替代方案，需配合 `APPLE_TEAM_ID` 使用（`build_dmg.sh`） |
 | `VERSION` / `BUILD_NUMBER` | 覆盖 `Config/Info.plist` 中的 `CFBundleShortVersionString` / `CFBundleVersion` |
 
 Ad-hoc 签名在每次构建后都会变化，因此重新构建后 macOS 会再次要求授予辅助功能权限。

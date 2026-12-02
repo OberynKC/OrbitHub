@@ -1865,3 +1865,77 @@ struct SlotEditorTests {
         #expect(localization.resolved == .simplifiedChinese)
     }
 }
+
+// MARK: - Phase 5 Packaging, Cask & CI/CD Metadata
+
+@Suite("Phase 5 Packaging, Cask & CI/CD Metadata")
+struct Phase5PackagingTests {
+    private var repositoryRootURL: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    @Test("Info.plist and OrbitHub.entitlements match macOS 14.6 accessory bundle contract")
+    func bundleMetadataAndEntitlementsContract() throws {
+        let infoPlistURL = repositoryRootURL.appendingPathComponent("Config/Info.plist")
+        let infoData = try Data(contentsOf: infoPlistURL)
+        let infoPlist = try #require(
+            try PropertyListSerialization.propertyList(from: infoData, format: nil) as? [String: Any]
+        )
+
+        #expect(infoPlist["CFBundleIdentifier"] as? String == "org.orbithub.OrbitHub")
+        #expect(infoPlist["CFBundleExecutable"] as? String == "OrbitHub")
+        #expect(infoPlist["LSMinimumSystemVersion"] as? String == "14.6")
+        #expect(infoPlist["LSUIElement"] as? Bool == true)
+        #expect(infoPlist["CFBundleLocalizations"] as? [String] == ["en", "zh-Hans"])
+
+        let entitlementsURL = repositoryRootURL.appendingPathComponent("Config/OrbitHub.entitlements")
+        let entitlementsData = try Data(contentsOf: entitlementsURL)
+        let entitlements = try #require(
+            try PropertyListSerialization.propertyList(from: entitlementsData, format: nil) as? [String: Any]
+        )
+
+        #expect(entitlements["com.apple.security.app-sandbox"] as? Bool == false)
+        #expect(entitlements["com.apple.security.automation.apple-events"] as? Bool == true)
+    }
+
+    @Test("Packaging scripts, Homebrew Cask template, and GitHub workflows exist and align")
+    func packagingScriptsCaskAndWorkflowsContract() throws {
+        let fm = FileManager.default
+
+        let buildAppURL = repositoryRootURL.appendingPathComponent("scripts/build_app.sh")
+        let buildDmgURL = repositoryRootURL.appendingPathComponent("scripts/build_dmg.sh")
+        #expect(fm.isExecutableFile(atPath: buildAppURL.path))
+        #expect(fm.isExecutableFile(atPath: buildDmgURL.path))
+
+        let buildDmgScript = try String(contentsOf: buildDmgURL, encoding: .utf8)
+        #expect(buildDmgScript.contains("UNIVERSAL=\"${UNIVERSAL:-1}\""))
+        #expect(buildDmgScript.contains("APPLE_TEAM_ID"))
+        #expect(buildDmgScript.contains("NOTARY_PROFILE"))
+        #expect(buildDmgScript.contains("notarytool"))
+        #expect(buildDmgScript.contains("stapler"))
+        #expect(buildDmgScript.contains("shasum -a 256"))
+
+        let caskURL = repositoryRootURL.appendingPathComponent("Casks/orbithub.rb")
+        let caskSource = try String(contentsOf: caskURL, encoding: .utf8)
+        #expect(caskSource.contains("cask \"orbithub\""))
+        #expect(caskSource.contains("app \"OrbitHub.app\""))
+        #expect(caskSource.contains("org.orbithub.OrbitHub"))
+        #expect(caskSource.contains("~/Library/Application Support/OrbitHub"))
+        #expect(caskSource.contains("com.apple.quarantine"))
+
+        let ciURL = repositoryRootURL.appendingPathComponent(".github/workflows/ci.yml")
+        let releaseURL = repositoryRootURL.appendingPathComponent(".github/workflows/release.yml")
+        let ciWorkflow = try String(contentsOf: ciURL, encoding: .utf8)
+        let releaseWorkflow = try String(contentsOf: releaseURL, encoding: .utf8)
+
+        #expect(ciWorkflow.contains("swift test"))
+        #expect(ciWorkflow.contains("./scripts/build_dmg.sh"))
+        #expect(releaseWorkflow.contains("v[0-9]+.[0-9]+.[0-9]*"))
+        #expect(releaseWorkflow.contains("./scripts/build_dmg.sh"))
+        #expect(releaseWorkflow.contains("build/OrbitHub.dmg"))
+        #expect(releaseWorkflow.contains("build/orbithub.rb"))
+    }
+}

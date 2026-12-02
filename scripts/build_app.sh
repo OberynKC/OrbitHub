@@ -12,7 +12,8 @@
 # Environment variables:
 #   CONFIGURATION      debug | release (default: release)
 #   UNIVERSAL          1 builds arm64 and x86_64 and merges them with lipo (default: 0, native architecture only)
-#   CODESIGN_IDENTITY  "-" for ad-hoc signing (default) or a Developer ID Application identity
+#   CODESIGN_IDENTITY  "-" for ad-hoc signing (default when APPLE_TEAM_ID is unset) or a Developer ID Application identity
+#   APPLE_TEAM_ID      optional Apple Developer Team ID; selects matching Developer ID Application identity when CODESIGN_IDENTITY is unset
 #   OUTPUT_DIR         destination folder for OrbitHub.app (default: ./build)
 #   VERSION            CFBundleShortVersionString override
 #   BUILD_NUMBER       CFBundleVersion override
@@ -28,7 +29,8 @@ cd "$ROOT_DIR"
 APP_NAME="OrbitHub"
 CONFIGURATION="${CONFIGURATION:-release}"
 UNIVERSAL="${UNIVERSAL:-0}"
-CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+APPLE_TEAM_ID="${APPLE_TEAM_ID:-}"
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
 OUTPUT_DIR="${OUTPUT_DIR:-$ROOT_DIR/build}"
 APP_BUNDLE="$OUTPUT_DIR/$APP_NAME.app"
 INFO_PLIST="$ROOT_DIR/Config/Info.plist"
@@ -49,6 +51,18 @@ require_tool() {
 for tool in swift xcrun codesign iconutil lipo plutil ditto xattr; do
     require_tool "$tool"
 done
+
+if [[ -z "$CODESIGN_IDENTITY" ]]; then
+    if [[ -n "$APPLE_TEAM_ID" ]]; then
+        require_tool security
+        CODESIGN_IDENTITY="$(security find-identity -v -p codesigning \
+            | sed -n "s/.*\"\(Developer ID Application:.*(${APPLE_TEAM_ID})\)\".*/\1/p" \
+            | head -n 1)"
+        [[ -n "$CODESIGN_IDENTITY" ]] || fail "no 'Developer ID Application' signing identity found in keychain for APPLE_TEAM_ID='$APPLE_TEAM_ID'"
+    else
+        CODESIGN_IDENTITY="-"
+    fi
+fi
 
 case "$CONFIGURATION" in
     debug|release) ;;
@@ -78,12 +92,16 @@ build_binary() {
 
 if [[ "$UNIVERSAL" == "1" ]]; then
     ARM_BIN_DIR="$(build_binary arm64 | tail -n 1)"
-    X86_BIN_DIR="$(build_binary x86_64 | tail -n 1)"
     [[ -x "$ARM_BIN_DIR/$APP_NAME" ]] || fail "arm64 binary not found in $ARM_BIN_DIR"
+    cp "$ARM_BIN_DIR/$APP_NAME" "$WORK_DIR/$APP_NAME-arm64"
+
+    X86_BIN_DIR="$(build_binary x86_64 | tail -n 1)"
     [[ -x "$X86_BIN_DIR/$APP_NAME" ]] || fail "x86_64 binary not found in $X86_BIN_DIR"
+    cp "$X86_BIN_DIR/$APP_NAME" "$WORK_DIR/$APP_NAME-x86_64"
+
     log "Merging arm64 and x86_64 binaries"
-    lipo -create "$ARM_BIN_DIR/$APP_NAME" "$X86_BIN_DIR/$APP_NAME" -output "$WORK_DIR/$APP_NAME"
-    RESOURCE_SOURCE_DIR="$ARM_BIN_DIR"
+    lipo -create "$WORK_DIR/$APP_NAME-arm64" "$WORK_DIR/$APP_NAME-x86_64" -output "$WORK_DIR/$APP_NAME"
+    RESOURCE_SOURCE_DIR="$X86_BIN_DIR"
 else
     BIN_DIR="$(build_binary | tail -n 1)"
     [[ -x "$BIN_DIR/$APP_NAME" ]] || fail "binary not found in $BIN_DIR"

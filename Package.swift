@@ -12,8 +12,11 @@ private let cltTestingMacroPlugin = "/Library/Developer/CommandLineTools/usr/lib
 private let cltDeveloperFrameworks = "/Library/Developer/CommandLineTools/Library/Developer/Frameworks"
 private let cltDeveloperUsrLib = "/Library/Developer/CommandLineTools/Library/Developer/usr/lib"
 private let isUsingCommandLineTools: Bool = {
-    if let devDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"], devDir.contains("Xcode.app") {
-        return false
+    if let devDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"], !devDir.isEmpty {
+        return devDir.contains("CommandLineTools")
+    }
+    if let selectedPath = try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link") {
+        return selectedPath.contains("CommandLineTools")
     }
     if FileManager.default.fileExists(atPath: "/Applications/Xcode.app") {
         return false
