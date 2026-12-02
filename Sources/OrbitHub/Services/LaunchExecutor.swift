@@ -382,7 +382,6 @@ public final class LaunchExecutor {
     }
 
     private func startWorkspaceObservation() {
-        let center = NSWorkspace.shared.notificationCenter
         let names: [Notification.Name] = [
             NSWorkspace.didLaunchApplicationNotification,
             NSWorkspace.didTerminateApplicationNotification
@@ -390,7 +389,23 @@ public final class LaunchExecutor {
 
         let tasks = names.map { name in
             Task { @MainActor [weak self] in
-                for await _ in center.notifications(named: name) {
+                let center = NSWorkspace.shared.notificationCenter
+                // Bridge through AsyncStream<Void> so Notification (non-Sendable on macOS 15 SDK)
+                // never crosses the nonisolated AsyncSequence boundary into @MainActor under Swift 6.0.
+                let stream = AsyncStream<Void> { continuation in
+                    nonisolated(unsafe) let token = center.addObserver(
+                        forName: name,
+                        object: nil,
+                        queue: nil
+                    ) { _ in
+                        continuation.yield(())
+                    }
+                    continuation.onTermination = { _ in
+                        center.removeObserver(token)
+                    }
+                }
+
+                for await _ in stream {
                     guard let self, !Task.isCancelled else { break }
                     self.refreshRunningApplications()
                 }
